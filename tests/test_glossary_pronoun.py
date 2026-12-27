@@ -26,7 +26,7 @@ from translation_bot.glossary import (  # noqa: E402
     queue_new_terms,
 )
 from translation_bot.prompts import build_system_prompt  # noqa: E402
-from translation_bot.translator import _agent_model  # noqa: E402
+from translation_bot.translator import _agent_model, _rejects_thinking_off  # noqa: E402
 
 
 # ---- prompt rendering -------------------------------------------------------
@@ -106,16 +106,23 @@ def test_format_injection_no_tag_without_profile():
     assert "[pronoun" not in block
 
 
-# ---- model alias mapping ----------------------------------------------------
+# ---- which model is asked for ----------------------------------------------------
 
-def test_agent_model_aliases():
-    assert _agent_model("claude-opus-5") == "opus"
-    assert _agent_model("claude-opus-4-8") == "opus"
-    assert _agent_model("claude-sonnet-5") == "sonnet"
-    assert _agent_model("claude-haiku-4-5") == "haiku"
-    # Fable/unknown ids pass through untouched (the SDK accepts full ids).
-    assert _agent_model("claude-fable-5") == "claude-fable-5"
-    assert _agent_model("") == "opus"
+def test_the_model_in_the_settings_is_the_one_asked_for():
+    # Never shortened to "opus": Claude Code reads that as whichever Opus it shipped with.
+    for model in ("claude-opus-5-5", "claude-opus-4-8", "claude-sonnet-5-5",
+                  "claude-haiku-4-5-20251001", "claude-fable-5"):
+        assert _agent_model(model) == model
+    assert _agent_model("") == "claude-opus-5-5"
+
+
+def test_thinking_off_is_not_sent_to_models_that_refuse_it():
+    for model in ("claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6",
+                  "claude-opus-6", "claude-fable-5", ""):
+        assert _rejects_thinking_off(model), model
+    for model in ("claude-opus-5", "claude-sonnet-5", "claude-opus-4-8",
+                  "claude-opus-4-20250514", "claude-haiku-4-5-20251001"):
+        assert not _rejects_thinking_off(model), model
 
 
 if __name__ == "__main__":

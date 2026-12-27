@@ -7,9 +7,9 @@ import TelegramBot from '../components/TelegramBot'
 import ThisComputer from '../components/ThisComputer'
 
 const MODELS = [
-  { id: 'claude-opus-5', label: 'Opus — best quality (recommended)' },
-  { id: 'claude-sonnet-5', label: 'Sonnet — near-Opus quality, faster' },
-  { id: 'claude-haiku-4-5', label: 'Haiku — fastest, simplest' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5 — best quality (recommended)' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5 — near-Opus quality, faster' },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5 — fastest, simplest' },
 ]
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 

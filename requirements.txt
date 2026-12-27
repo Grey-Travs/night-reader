@@ -1,5 +1,6 @@
 # Backend (engine + web API)
-claude-agent-sdk>=0.2.9
+# 0.2.205 carries a Claude Code new enough for Opus 5.5 (it needs 2.1.280 or later).
+claude-agent-sdk>=0.2.205
 google-api-python-client>=2.100
 google-auth-oauthlib>=1.2
 google-auth-httplib2>=0.2

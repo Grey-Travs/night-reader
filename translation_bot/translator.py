@@ -178,17 +178,30 @@ class TranslationResult:
     warnings: list[str] = field(default_factory=list)
 
 
+DEFAULT_MODEL = "claude-opus-5-5"
+
+
 def _agent_model(model: str) -> str:
-    """Map a full model id to the alias Claude Code expects (robust to id format)."""
-    m = (model or "").lower()
-    if "opus" in m:
-        return "opus"
-    if "sonnet" in m:
-        return "sonnet"
-    if "haiku" in m:
-        return "haiku"
-    # Fable/unknown ids pass through unchanged — the SDK accepts full model ids.
-    return model or "opus"
+    """The model to ask Claude Code for: exactly the one in the settings.
+
+    This used to shorten every id to "opus"/"sonnet"/"haiku". Claude Code resolves those
+    to whatever was current when IT was released, so a setting of ``claude-opus-5`` was
+    quietly translated by Opus 4.8 (measured December 2026 with the bundled 2.1.173).
+    """
+    return (model or "").strip() or DEFAULT_MODEL
+
+
+_VERSION_RE = re.compile(r"(?:opus|sonnet)-(\d{1,2})(?:-(\d{1,2}))?(?!\d)")
+
+
+def _rejects_thinking_off(model: str) -> bool:
+    """Whether the model answers 400 to ``thinking: disabled``: Fable, and Opus and
+    Sonnet from 5.5 on."""
+    m = (model or DEFAULT_MODEL).lower()
+    if "fable" in m:
+        return True
+    found = _VERSION_RE.search(m)
+    return bool(found) and (int(found[1]), int(found[2] or 0)) >= (5, 5)
 
 
 def _accumulate(into: dict, src: dict) -> None:
@@ -327,8 +340,7 @@ class Translator:
                  cwd: str | Path | None = None,
                  add_dirs: list[str | Path] | None = None) -> ClaudeAgentOptions:
         web = self.cfg.web_access
-        # Fable 5 has thinking always on; {"type": "disabled"} is rejected with a 400.
-        fable = "fable" in (self.cfg.model or "").lower()
+        thinks = self.cfg.thinking or _rejects_thinking_off(self.cfg.model)
         # Tools a *specific* call opts into — e.g. OCR needs Read, because the only way
         # to hand the agent an image is a path it reads off disk. Everything not named
         # here stays blocked, so the default call is unchanged: clean text in, text out.
@@ -345,7 +357,7 @@ class Translator:
             # Haiku takes no effort setting; asked for one, the call could be refused.
             effort=(None if "haiku" in (self.cfg.model or "").lower()
                     else self.cfg.effort if self.cfg.effort in _VALID_EFFORT else "high"),
-            thinking={"type": "adaptive"} if (self.cfg.thinking or fable) else {"type": "disabled"},
+            thinking={"type": "adaptive"} if thinks else {"type": "disabled"},
             cwd=str(cwd) if cwd else None,
             add_dirs=[str(d) for d in (add_dirs or [])],
         )

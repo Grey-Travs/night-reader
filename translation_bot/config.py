@@ -19,7 +19,7 @@ class AnthropicConfig(BaseModel):
     # a "forward it when the model accepts it" mechanism that was never written. They
     # are removed rather than left as tunables that quietly do nothing. Pydantic
     # ignores unknown keys, so an existing config.toml that still lists them loads fine.
-    model: str = "claude-opus-5"
+    model: str = "claude-opus-5-5"
     effort: str = "high"
     thinking: bool = True
     web_access: bool = False

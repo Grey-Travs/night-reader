@@ -63,7 +63,7 @@ def test_a_reply_with_no_answer_flags_nothing(raw):
 def test_the_small_model_gets_no_effort_setting_and_no_thinking():
     haiku = AnthropicConfig(model="claude-haiku-4-5-20251001", effort="high", thinking=False)
     options = Translator(haiku, TranslationConfig())._options("system")
-    assert options.model == "haiku"
+    assert options.model == "claude-haiku-4-5-20251001"
     assert options.effort is None
     assert options.thinking == {"type": "disabled"}
     opus = Translator(AnthropicConfig(), TranslationConfig())._options("system")
