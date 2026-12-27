@@ -42,6 +42,9 @@ export const api = {
   // Settings → This computer: starting with Windows, and staying awake while working.
   computer: () => get('/api/computer'),
   updateComputer: (body) => post('/api/computer', body),
+  autoBackup: () => get('/api/auto-backup'),
+  updateAutoBackup: (body) => post('/api/auto-backup', body),
+  runAutoBackup: () => post('/api/auto-backup/run'),
 
   listProjects: () => get('/api/projects'),
   createProject: (url, name) => post('/api/projects', { url, name }),

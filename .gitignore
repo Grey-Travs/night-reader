@@ -13,6 +13,10 @@ telegram_state.json
 # The Activity page's settings (notices, the low-memory hold) and recent chapter times
 # (see server/activity.py). Personal, not source.
 activity.json
+# Where the weekly backup goes and how the last one went (see server/auto_backup.py).
+backup.json
+# Work still queued, so it can be offered again after a restart (see server/queue_file.py).
+queue.json
 
 # Personal config (holds your settings; copy from config.example.toml)
 config.toml

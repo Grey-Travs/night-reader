@@ -5,6 +5,7 @@ import { Dot } from '../components/ui'
 import RemoteAccess from '../components/RemoteAccess'
 import TelegramBot from '../components/TelegramBot'
 import ThisComputer from '../components/ThisComputer'
+import Backups from '../components/Backups'
 
 const MODELS = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5 — best quality (recommended)' },
@@ -157,6 +158,7 @@ export default function SettingsPage() {
       <RemoteAccess />
       <TelegramBot />
       <ThisComputer />
+      <Backups />
     </div>
   )
 }

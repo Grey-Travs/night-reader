@@ -96,6 +96,7 @@ from translation_bot.translator import (
 )
 from translation_bot.validate import validate_translation
 
+from . import auto_backup
 from . import autostart
 from . import console
 from . import docexport as doc_export
@@ -149,6 +150,8 @@ async def _lifespan(_app: FastAPI):
                   asyncio.ensure_future(_hosts_watch())]
     keeper = keep_awake.KeepAwake(_work_pending, kernel32=keep_awake.windows_kernel32())
     keeper.start()
+    backups = auto_backup.Keeper(jobs_running, remote.notify)
+    backups.start()
     # The Telegram bot, when one is set up. It asks Telegram for messages on threads of
     # its own, so nothing here waits on it.
     await run_in_threadpool(telegram_bot.start)
@@ -157,6 +160,7 @@ async def _lifespan(_app: FastAPI):
     finally:
         for task in background:
             task.cancel()
+        backups.stop()
         _drop_all_hands_free_timers()
         keeper.stop()
         telegram_bot.stop()
@@ -1188,6 +1192,47 @@ def update_computer_settings(body: ComputerSettings, request: Request) -> dict:
     if body.keep_awake is not None:
         update_settings(Settings(keep_awake=body.keep_awake))
     return _computer_state()
+
+
+class BackupSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool | None = None
+    folder: str | None = None
+    every_days: int | None = None
+    keep: int | None = None
+
+
+def _only_here(request: Request) -> None:
+    # The zip holds the keys, so where it goes is never for the phone link to say.
+    if not remote.is_loopback(request.client.host if request.client else None):
+        raise HTTPException(403, "Backups can only be changed on the computer itself.")
+
+
+@app.get("/api/auto-backup")
+def auto_backup_state() -> dict:
+    return auto_backup.state()
+
+
+@app.post("/api/auto-backup")
+def update_auto_backup(body: BackupSettings, request: Request) -> dict:
+    _only_here(request)
+    try:
+        auto_backup.update(body.model_dump(exclude_none=True))
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return auto_backup.state()
+
+
+@app.post("/api/auto-backup/run")
+def run_auto_backup(request: Request) -> dict:
+    _only_here(request)
+    if jobs_running():
+        raise HTTPException(409, "Something is being translated. Back up when it has finished.")
+    try:
+        auto_backup.run()
+    except auto_backup.BackupFailed as exc:
+        raise HTTPException(500, str(exc)) from exc
+    return auto_backup.state()
 
 
 @app.post("/api/init")
