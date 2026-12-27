@@ -56,7 +56,8 @@ function nrSiteHealth(look) {
  * Clicking into a novel changes the address about a second before the table: until then
  * the studio's own list is still on screen, and its second column says "novel" on every
  * row. Read in that gap, a perfectly healthy site looked like a shifted column. So "changed"
- * has to still be true several seconds later; anything else is believed at once.
+ * has to still be true several seconds later. So does "unknown": on a fresh load the first
+ * look comes before the page has signed itself in, and learns nothing.
  *
  * @param take       reads the page afresh and resolves to a look, as nrSiteHealth takes it
  * @param stillHere  whether the page is still the one being asked about
@@ -66,7 +67,7 @@ async function nrSettledHealth(take, stillHere, pause, looks = 4) {
   for (let n = 1; ; n += 1) {
     const verdict = nrSiteHealth(await take())
     if (!stillHere()) return null
-    if (verdict.status !== 'changed' || n >= looks) return verdict
+    if (['ok', 'signed-out'].includes(verdict.status) || n >= looks) return verdict
     await pause()
     if (!stillHere()) return null
   }
