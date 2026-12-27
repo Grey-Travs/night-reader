@@ -41,6 +41,7 @@ from starlette.background import BackgroundTask
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from translation_bot import meaning as meaning_mod
 from translation_bot import ocr
 from translation_bot import state as state_mod
 from translation_bot.atomic import atomic_write_text
@@ -1014,6 +1015,9 @@ def chapter_row(ch: Chapter, cfg: Config, state: State, total: int,
         # The KINDS of problem flagged (e.g. ["pronoun"]), so lists can badge and filter
         # by what is actually wrong instead of re-parsing failure sentences client-side.
         "flags": failure_flags(rec.get("failures", [])),
+        # How many places the meaning check doubts. From the record alone, so the count can
+        # briefly include one already rewritten; opening the chapter checks the text.
+        "meaning_issues": 0 if stale else len(meaning_mod.open_issues(rec)),
         "has_output": (cfg.paths.output_dir / chapter_filename(ch.index, total)).exists(),
         # The chapter's number within the whole SERIES, when this novel is part of one.
         # Read from the stored mapping and never recomputed here: the offline path has no
@@ -1073,6 +1077,7 @@ class Settings(BaseModel):
     model: str | None = None
     effort: str | None = None
     deep_check: str | None = None
+    meaning_check: bool | None = None
     quick_look: bool | None = None
     keep_awake: bool | None = None
 
@@ -1084,6 +1089,7 @@ def get_settings() -> dict:
         "model": cfg.anthropic.model,
         "effort": cfg.anthropic.effort,
         "deep_check": cfg.translation.deep_check,
+        "meaning_check": cfg.translation.meaning_check,
         "chunk_threshold": cfg.translation.chunk_threshold,
         "length_ratio_min": cfg.validation.length_ratio_min,
         "length_ratio_max": cfg.validation.length_ratio_max,
@@ -1132,6 +1138,8 @@ def update_settings(s: Settings) -> dict:
         text = setkey(text, "effort", s.effort, section="anthropic")
     if s.deep_check is not None:
         text = setkey(text, "deep_check", s.deep_check, section="translation")
+    if s.meaning_check is not None:
+        text = setflag(text, "meaning_check", s.meaning_check, section="translation")
     if s.quick_look is not None:
         text = setflag(text, "quick_look", s.quick_look, section="phone")
     if s.keep_awake is not None:
@@ -1415,6 +1423,7 @@ def review_inbox() -> dict:
     purely from saved state (no network, no source needed)."""
     flagged = {"needs-review", "failed"}
     items = []
+    meaning = []  # finished chapters the meaning check has doubts about: nothing is blocked
     for project in pj.list_projects():
         try:
             cfg = pj.project_config(load_global_config(), project)
@@ -1423,11 +1432,22 @@ def review_inbox() -> dict:
             continue
         chapters = state.chapters if isinstance(state.chapters, dict) else {}
         for idx_str, rec in chapters.items():
-            if not isinstance(rec, dict) or rec.get("status") not in flagged:
+            if not isinstance(rec, dict):
                 continue
             try:
                 index = int(idx_str)
             except (TypeError, ValueError):
+                continue
+            if rec.get("status") not in flagged:
+                issues = meaning_mod.open_issues(rec)
+                if issues:
+                    meaning.append({
+                        "project_id": project["id"],
+                        "project_name": project.get("name", "Untitled novel"),
+                        "index": index,
+                        "title": rec.get("title") or f"Chapter {index}",
+                        "issues": issues,
+                    })
                 continue
             val = rec.get("validation") or {}
             failures = rec.get("failures", [])
@@ -1442,8 +1462,9 @@ def review_inbox() -> dict:
                 "flags": failure_flags(failures),
                 "length_ratio": val.get("length_ratio"),
             })
-    items.sort(key=lambda r: (r["project_name"].lower(), r["index"]))
-    return {"items": items}
+    for rows in (items, meaning):
+        rows.sort(key=lambda r: (r["project_name"].lower(), r["index"]))
+    return {"items": items, "meaning": meaning}
 
 
 # ----------------------------------------------------------------------------- backup / move
@@ -2904,6 +2925,9 @@ def chapter_detail(pid: str, index: int) -> dict:
         "failures": rec.get("failures", []),
         "diagnosis": diagnose(rec.get("failures", []), rec.get("validation")),
         "flags": failure_flags(rec.get("failures", [])),
+        "meaning": {"status": (rec.get("meaning") or {}).get("status"),
+                    "issues": [] if source_changed(ch, rec)
+                              else meaning_mod.open_issues(rec, translation or "")},
         "manual_edit": rec.get("manual_edit", False),
         "has_previous": previous_chapter_path(cfg.paths.output_dir, index, total).exists(),
         "offline": pid in _offline_projects,
@@ -3262,6 +3286,25 @@ def accept_chapter(pid: str, index: int) -> dict:
         state.update(index, status=state_mod.STATUS_VALIDATED, title=ch.title,
                      source_hash=ch.metrics.content_hash, failures=[], manual_edit=True)
     return {"ok": True, "status": state_mod.STATUS_VALIDATED}
+
+
+class MeaningDismiss(BaseModel):
+    # The finding's own quotes. Leave both out to set every finding aside.
+    korean: str | None = None
+    english: str | None = None
+
+
+@app.post("/api/projects/{pid}/chapters/{index}/meaning/dismiss")
+def dismiss_meaning(pid: str, index: int, body: MeaningDismiss = MeaningDismiss()) -> dict:
+    """The reader looked and it's fine: stop showing this finding."""
+    _, cfg = project_cfg(pid)
+    with mutate_state(cfg.paths.state_file) as state:
+        rec = state.get(index)
+        if not rec or not rec.get("meaning"):
+            raise HTTPException(404, "There is nothing flagged on this chapter.")
+        state.update(index, meaning=meaning_mod.dismiss(rec["meaning"], body.korean, body.english))
+        left = len(meaning_mod.open_issues(state.get(index)))
+    return {"ok": True, "left": left}
 
 
 # ------------------------------------------------------------------- paragraph rewrites
@@ -6983,6 +7026,8 @@ def _step_text(live: dict) -> str | None:
         return None
     if live.get("stage") == "checking":
         return "checking the translation"
+    if live.get("stage") == "meaning":
+        return "comparing it with the Korean"
     parts = []
     source = live.get("source") or []
     if source:

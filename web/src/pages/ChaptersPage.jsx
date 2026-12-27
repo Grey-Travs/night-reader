@@ -391,6 +391,7 @@ export default function ChaptersPage() {
                       <td className="px-4 py-2">
                         <Badge status={ch.status} />
                         {isPronoun(ch) && <span className="ml-1.5 pill pill-review !px-1.5 !py-0 text-[11px]" title="A character is referred to by the wrong gender">wrong gender</span>}
+                        {ch.meaning_issues > 0 && <span className="ml-1.5 pill !px-1.5 !py-0 text-[11px]" style={{ background: 'var(--b-muted-bg)' }} title="The meaning check found something to look at. Open the chapter to see it.">check meaning</span>}
                       </td>
                       {/* Recorded per chapter all along in state.json, never shown until now. */}
                       <td className="hidden px-4 py-2 text-right text-xs tabular-nums text-hint lg:table-cell">

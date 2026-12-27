@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
 import { Badge, SkeletonRows } from '../components/ui'
+import { MEANING_LABEL } from '../components/MeaningNotes'
 import { TASK_LABEL_BARE as TASK_LABEL, isPageTask } from '../tasks'
 import { useToast } from '../toast'
 
@@ -16,6 +17,7 @@ export default function ReviewPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const [items, setItems] = useState(null)
+  const [meaning, setMeaning] = useState([])
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(() => new Set()) // requests still in flight
   // What the novels' workers are doing right now, keyed "pid:index". Repairs are
@@ -26,7 +28,10 @@ export default function ReviewPage() {
   const done = (k) => setBusy((b) => { const n = new Set(b); n.delete(k); return n })
 
   async function load() {
-    try { setItems((await api.reviewInbox()).items); setError(null) }
+    try {
+      const res = await api.reviewInbox()
+      setItems(res.items); setMeaning(res.meaning || []); setError(null)
+    }
     catch (e) { setError(String(e.message || e)) }
   }
   useEffect(() => { load() }, [])
@@ -248,6 +253,27 @@ export default function ReviewPage() {
           )
         })}
       </div>
+
+      {meaning.length > 0 && (
+        <section className="mt-10" aria-label="Possible meaning mistakes">
+          <h2 className="font-reading text-lg font-medium">Possible meaning mistakes</h2>
+          <p className="mb-2 text-sm text-hint">These chapters are finished and can be posted. Claude compared them with the Korean and thinks these lines are worth a look.</p>
+          <div className="card divide-y divide-line">
+            {meaning.map((it) => (
+              <div key={keyOf(it.project_id, it.index)} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">{it.project_name} <span className="text-xs tabular-nums text-hint">#{it.index}</span></div>
+                  <ul className="mt-1 list-disc pl-5 text-xs text-muted">
+                    {it.issues.slice(0, 3).map((x, i) => <li key={i}>{MEANING_LABEL[x.kind] || 'Check this'}: {x.reason}</li>)}
+                    {it.issues.length > 3 && <li>and {it.issues.length - 3} more</li>}
+                  </ul>
+                </div>
+                <button onClick={() => navigate(`/novel/${it.project_id}/chapter/${it.index}`)} className="btn btn-ghost px-3 py-1.5 text-xs">Open</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   )
 }

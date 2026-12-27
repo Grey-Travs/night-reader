@@ -62,6 +62,9 @@ class TranslationConfig(BaseModel):
     )
     # Automatic AI deep-check after translation: off | flagged | always.
     deep_check: str = "flagged"
+    # Compare each finished chapter with its Korean and flag wrong meanings
+    # (translation_bot/meaning.py). Only flags; one more Claude call per chapter.
+    meaning_check: bool = True
     # The source doc mixes Korean tabs with already-translated English tabs. Skip
     # tabs that are already English (below this Hangul fraction) instead of wastefully
     # "translating" English -> English.

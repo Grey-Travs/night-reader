@@ -19,6 +19,7 @@ from .locks import file_lock
 from .docs_extract import Chapter, extract_chapters, fetch_document, hangul_fraction
 from .glossary import Glossary, queue_new_terms
 from .google_auth import build_docs_service, get_credentials
+from . import meaning as meaning_mod
 from .sanitize import (
     remove_snippets,
     strip_export_footer,
@@ -330,6 +331,31 @@ def _deep_check_and_fix(
     return result, validation
 
 
+def _record_meaning(translator: Translator, src: Chapter, prose: str, glossary: Glossary,
+                    cfg: Config, state: State, hooks: StreamHooks | None = None) -> None:
+    """Compare the finished chapter with its Korean, and note what looks wrong.
+
+    Called AFTER the chapter is written and its status recorded, and never raises: this is
+    advice about a chapter that is already safe, so a stop, a usage limit or a failed call
+    here leaves it "unchecked" rather than losing a translation that was paid for.
+    """
+    if not cfg.translation.meaning_check:
+        state.update(src.index, meaning=None)  # last time's findings were about other text
+        return
+    if hooks is not None:
+        hooks.stage("meaning")
+    try:
+        issues, usage, cost = meaning_mod.check_meaning(
+            translator, src.text, prose, glossary.relevant_to(src.text),
+            cfg.translation.honorific_note,
+            # Only the stop signal: the answer is JSON and must not stream as prose.
+            hooks=StreamHooks(abort=hooks.abort) if hooks is not None else None)
+        state.add_usage(src.index, usage, cost)
+    except Exception:  # noqa: BLE001 — see the docstring
+        issues = None
+    state.update(src.index, meaning=meaning_mod.to_record(issues))
+
+
 def process_chapter(
     chapter: Chapter,
     total: int,
@@ -409,6 +435,7 @@ def process_chapter(
         pronoun_conflicts=validation.pronoun_conflicts,
         new_terms_queued=queued,
     )
+    _record_meaning(translator, src, result.prose, glossary, cfg, state, hooks)
     return status
 
 
@@ -460,6 +487,7 @@ def repair_chapter(
         pronoun_conflicts=validation.pronoun_conflicts,
         new_terms_queued=queued,
     )
+    _record_meaning(translator, src, result.prose, glossary, cfg, state)
     return status
 
 

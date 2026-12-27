@@ -50,6 +50,7 @@ min_hangul_fraction = 0.15
 # AI deep-check after each translation (catches leaked reasoning the fast checks miss).
 # off = never (manual only) · flagged = only chapters that failed the fast checks (cheap)
 # · always = every chapter (max safety, ~1 extra Claude call per chapter).
+meaning_check = true           # compare each finished chapter with the Korean and flag wrong meanings
 deep_check = "flagged"
 
 [validation]

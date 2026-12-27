@@ -7,6 +7,7 @@ import { blockIndexAt, isPlainParagraph, splitBlocks } from '../blocks'
 import { markdownToHtml, stripLeadingHeading } from '../mdhtml'
 import { Badge } from './ui'
 import Hint from './Hint'
+import MeaningNotes from './MeaningNotes'
 import ParagraphPanel from './ParagraphPanel'
 import ShortcutsHelp from './ShortcutsHelp'
 import { useHints } from '../hints'
@@ -700,6 +701,14 @@ export default function ChapterReader({ pid, index, chapters, glossary = [], onC
               <div className="mt-2 text-xs opacity-80">Fixing uses your Claude plan. The version before the fix is kept, so you can compare and revert.</div>
             )}
           </div>
+        )}
+
+        {data && !editing && !showCompare && (
+          <MeaningNotes
+            pid={pid} index={index} issues={data.meaning?.issues} blocks={blocks}
+            onRewrite={data.offline ? undefined : openParagraph}
+            onChanged={() => { onChanged?.(); load() }}
+          />
         )}
 
         {data && editing ? (

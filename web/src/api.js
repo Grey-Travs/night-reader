@@ -172,6 +172,7 @@ export const api = {
   resolveChapter: (pid, i) => post(`/api/projects/${pid}/chapters/${i}/resolve`),
   fixPronouns: (pid, i) => post(`/api/projects/${pid}/chapters/${i}/fix-pronouns`),
   fixPronounsFlagged: (pid) => post(`/api/projects/${pid}/pronouns/fix-flagged`),
+  dismissMeaning: (pid, i, issue) => post(`/api/projects/${pid}/chapters/${i}/meaning/dismiss`, issue || {}),
   acceptChapter: (pid, i) => post(`/api/projects/${pid}/chapters/${i}/accept`),
   searchChapters: (pid, q) => get(`/api/projects/${pid}/search?q=${encodeURIComponent(q)}`),
   exportUrl: (pid, format) => `/api/projects/${pid}/export?format=${format}`,

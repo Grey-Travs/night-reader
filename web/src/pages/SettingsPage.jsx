@@ -94,6 +94,21 @@ export default function SettingsPage() {
 
             <label className="flex items-start gap-3">
               <input
+                type="checkbox" className="mt-1" checked={s.meaning_check !== false}
+                onChange={(e) => save({ meaning_check: e.target.checked })}
+              />
+              <span>
+                <span className="text-sm font-medium">Check the meaning against the Korean</span>
+                <span className="mt-0.5 block text-xs text-hint">
+                  After each new chapter, Claude compares it with the Korean and points out
+                  wrong meanings, missing lines or the wrong speaker. It changes nothing by
+                  itself. Adds one Claude call per chapter.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3">
+              <input
                 type="checkbox" className="mt-1" checked={s.quick_look !== false}
                 onChange={(e) => save({ quick_look: e.target.checked })}
               />
