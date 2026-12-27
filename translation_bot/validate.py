@@ -146,6 +146,34 @@ def _from_first_mention(para: str, name: re.Pattern) -> str:
     return para[start:]
 
 
+# Words ending in -ing that don't open a "Wondering…, he…" clause. "Being" is here because
+# "Being Won Doa, he…" really is about the person named.
+_NOT_A_PARTICIPLE = {"during", "being", "nothing", "something", "anything", "everything",
+                     "morning", "evening", "according", "king", "thing", "spring", "string"}
+
+
+def _sentence_is_about_someone_else(sentence: str, english: str, wrong: re.Pattern) -> bool:
+    """True for "Wondering if maybe Won Doa had overslept, HE poked his face in".
+
+    An opening -ing clause belongs to whoever the main clause is about, and names somebody
+    else inside itself: had it meant Doa, it could not have named her there. So the "he"
+    after the comma is the one doing the wondering. Point-of-view prose does this
+    constantly, and a chapter whose only mention of a character was one such sentence was
+    flagged again after every fix and every re-translation, because it was right.
+
+    The same goes for a sentence that starts with the pronoun and names her later: "HE had
+    quick reflexes, both beyond Cherina". Not "He was Cherina", which does mean her.
+    """
+    if re.match(r"[\s\"'“‘*_]*(?:" + wrong.pattern + r")[^.!?…\n]*?\b(?<!\bwas )(?<!\bis )"
+                r"(?<!\bnamed )(?<!\bcalled )(?<!\bas )" + re.escape(english) + r"\b",
+                sentence, re.I) and re.match(r"[\s\"'“‘*_]*(?:he|she)\b", sentence, re.I):
+        return True
+    m = re.match(r"[\s\"'“‘*_]*([A-Za-z]+ing)\b[^.!?…\n]*?\b" + re.escape(english)
+                 + r"\b[^,.!?…\n]*,\s+(he|she)\b", sentence, re.I)
+    return bool(m and m.group(1).lower() not in _NOT_A_PARTICIPLE
+                and wrong.fullmatch(m.group(2)))
+
+
 def _mentioned_only_as_possessive(para: str, english: str) -> bool:
     """True when every mention of the name in this paragraph is a possessive.
 
@@ -298,7 +326,10 @@ def _pronoun_conflicts(translation: str, glossary) -> list[PronounConflict]:
                 continue
             # Pronouns in sentences BEFORE the character is first named are somebody
             # else's (see _from_first_mention).
-            w = len(wrong.findall(name.sub("", _from_first_mention(para, name))))
+            told = _from_first_mention(para, name)
+            if _sentence_is_about_someone_else(told, entry.english, wrong):
+                continue
+            w = len(wrong.findall(name.sub("", told)))
             # Both genders inside one paragraph: at least one set belongs to somebody
             # else, and nothing here says which. The two-hander scenes these novels are
             # built from ("Yuna grinned and linked HER arm through HIS") are the common

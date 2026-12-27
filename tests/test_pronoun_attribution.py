@@ -167,6 +167,29 @@ def test_several_korean_spellings_that_agree_are_not_a_contradiction():
     assert contradictory_pronouns(glossary) == []
 
 
+def test_a_thought_about_someone_belongs_to_the_one_thinking_it():
+    glossary = [name("Won Doa", "she"), name("Dokyung", "he")]
+    assert conflicts("Wondering if maybe Won Doa had overslept, he tugged his mouth "
+                     "crooked and poked his face into the kitchen.", glossary) == {}
+    assert conflicts("*Seeing Won Doa asleep, he shut his door behind him.*", glossary) == {}
+
+
+def test_a_sentence_that_starts_with_he_is_not_about_the_woman_it_names_later():
+    glossary = [name("Cherina", "she")]
+    assert conflicts("An archer was an archer. He had quick reflexes, both beyond Cherina, and "
+                     "he'd twisted away. It had missed his vitals.", glossary) == {}
+    assert conflicts("He was Cherina, and his bow was his life.", glossary) == {"Cherina": 3}
+
+
+def test_that_rule_does_not_hide_a_real_mistake():
+    glossary = [name("Won Doa", "she")]
+    for text in ("Won Doa yawned, and he rubbed his eyes with his sleeve.",
+                 "Being Won Doa, he forgot his bag and his keys.",
+                 "During Won Doa's nap, Won Doa lost his blanket and he kicked his pillow.",
+                 "Yawning, Won Doa rubbed his eyes, and he fixed his hair."):
+        assert "Won Doa" in conflicts(text, glossary), text
+
+
 if __name__ == "__main__":
     import pytest
     raise SystemExit(pytest.main([__file__, "-v"]))
