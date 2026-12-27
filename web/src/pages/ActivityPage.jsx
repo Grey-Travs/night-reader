@@ -64,6 +64,8 @@ export default function ActivityPage() {
         {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
       </div>
 
+      {act?.left_over?.length > 0 && <LeftOverCard novels={act.left_over} busy={busy} run={run} />}
+
       {act != null && jobs.length === 0 && (
         <div className="rounded-card border border-dashed border-line-strong p-10 text-center text-muted">
           Nothing is running. Open a novel and translate some chapters, or repair a flagged one — progress appears here and on the novel's Activity tab.
@@ -140,6 +142,40 @@ function JobCard({ job, busy, run }) {
         </div>
       )}
     </div>
+  )
+}
+
+// What was still queued when Night Reader last closed or the computer went down.
+function LeftOverCard({ novels, busy, run }) {
+  const total = novels.reduce((n, x) => n + x.count, 0)
+  const working = busy.startsWith('left:')
+  // One at a time, so a novel that can't be started says so without stopping the others.
+  const resumeAll = () => run('left:all', async () => {
+    const problems = []
+    for (const n of novels) {
+      try { await api.resumeLeftOver(n.pid) } catch (e) { problems.push(`${n.name}: ${e.message}`) }
+    }
+    if (problems.length) throw new Error(problems.join(' '))
+  })
+  return (
+    <section aria-label="Unfinished chapters" className="card mb-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium">{total} chapter{total === 1 ? '' : 's'} still waiting from last time</h2>
+        {novels.length > 1 && <button className="btn btn-primary px-3 py-1.5 text-xs" disabled={working} onClick={resumeAll}>Continue all</button>}
+      </div>
+      <p className="mt-0.5 text-xs text-hint">Night Reader closed before getting to these. Finished chapters are not done again.</p>
+      <ul className="mt-2 divide-y divide-line">
+        {novels.map((n) => (
+          <li key={n.pid} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <span className="min-w-0"><Link to={`/novel/${n.pid}`} className="hover:underline">{n.name}</Link> <span className="text-xs text-hint">{n.count} chapter{n.count === 1 ? '' : 's'}</span></span>
+            <span className="flex gap-2">
+              <button className="btn btn-ghost px-2.5 py-1 text-xs" disabled={working} onClick={() => run(`left:${n.pid}`, () => api.resumeLeftOver(n.pid))}>Continue</button>
+              <button className="btn btn-ghost px-2.5 py-1 text-xs" disabled={working} title="Take these off the list. Nothing is deleted." onClick={() => run(`left:${n.pid}`, () => api.dismissLeftOver(n.pid))}>Not now</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

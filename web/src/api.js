@@ -225,6 +225,8 @@ export const api = {
   // brief leaves out the failed-chapter list (only the Activity page lists it).
   activity: (brief = false) => get(`/api/activity${brief ? '?brief=true' : ''}`),
   activitySettings: (body) => put('/api/activity/settings', body),
+  resumeLeftOver: (pid) => post(`/api/queue/left-over/${pid}/resume`),
+  dismissLeftOver: (pid) => post(`/api/queue/left-over/${pid}/dismiss`),
   testPopup: () => post('/api/activity/test-popup'),
   pauseQueue: (pid) => post(`/api/projects/${pid}/translate/pause`),
   continueQueue: (pid) => post(`/api/projects/${pid}/translate/continue`),

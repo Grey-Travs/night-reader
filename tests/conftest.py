@@ -33,6 +33,15 @@ def _no_real_quick_looks(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_app_files(monkeypatch, tmp_path):
+    """Starting the app in a test must not read, or write over, the real queue, the real
+    backup settings or what is known about the real site."""
+    monkeypatch.setenv("NR_QUEUE_FILE", str(tmp_path / "queue.json"))
+    monkeypatch.setenv("NR_BACKUP_SETTINGS", str(tmp_path / "backup.json"))
+    monkeypatch.setenv("NR_SITE_HEALTH", str(tmp_path / "site_health.json"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_telegram(monkeypatch, tmp_path):
     monkeypatch.setenv("NR_TELEGRAM_SETTINGS", str(tmp_path / "telegram.json"))
     monkeypatch.setenv("NR_TELEGRAM_STATE", str(tmp_path / "telegram_state.json"))

@@ -13,6 +13,7 @@ vi.mock('../api', () => ({
   api: {
     activity: vi.fn(), activitySettings: vi.fn(), pauseQueue: vi.fn(), continueQueue: vi.fn(),
     queueNext: vi.fn(), translate: vi.fn(), allPendingTerms: vi.fn(), testPopup: vi.fn(),
+    resumeLeftOver: vi.fn(), dismissLeftOver: vi.fn(),
   },
 }))
 
@@ -120,6 +121,20 @@ describe('the desktop pop-up', () => {
     page()
     fireEvent.click(await screen.findByRole('button', { name: 'Show a test pop-up' }))
     expect((await screen.findByRole('alert')).textContent).toContain('no icon by the clock')
+  })
+})
+
+describe('chapters left from last time', () => {
+  const left_over = [{ pid: 'p1', name: 'One', count: 2, indices: [3, 4] }, { pid: 'p2', name: 'Two', count: 1, indices: [9] }]
+
+  it('offers to carry on, and one that cannot start does not stop the others', async () => {
+    api.activity.mockResolvedValue(snapshot({ jobs: [], left_over }))
+    api.resumeLeftOver.mockRejectedValueOnce(new Error('No document.')).mockResolvedValue({ queued: [9] })
+    page()
+    expect(await screen.findByText('3 chapters still waiting from last time')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue all' }))
+    await waitFor(() => expect(api.resumeLeftOver).toHaveBeenCalledTimes(2))
+    expect((await screen.findByRole('alert')).textContent).toContain('One: No document.')
   })
 })
 

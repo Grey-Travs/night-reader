@@ -113,6 +113,7 @@ from . import keep_awake
 from . import pages as pages_mod
 from . import pdf_pages
 from . import posting
+from . import queue_file
 from . import quick_look
 from . import remote
 from . import projects as pj
@@ -145,8 +146,10 @@ async def _lifespan(_app: FastAPI):
     # No job survives a restart, so a page the last run left queued or mid-read is
     # waiting for work that will never come. Hand those back before serving anything.
     await run_in_threadpool(_release_stranded_pages)
+    await run_in_threadpool(_queue.open)
     # Then carry on with what the phone sent, without holding up the first request.
-    background = [asyncio.ensure_future(_resume_hands_free()),
+    background = [asyncio.ensure_future(_keep_queue_file()),
+                  asyncio.ensure_future(_resume_hands_free()),
                   asyncio.ensure_future(_hands_free_watchdog()),
                   asyncio.ensure_future(_hosts_watch())]
     keeper = keep_awake.KeepAwake(_work_pending, kernel32=keep_awake.windows_kernel32())
@@ -161,6 +164,7 @@ async def _lifespan(_app: FastAPI):
     finally:
         for task in background:
             task.cancel()
+        _save_queue()  # what is running now is about to be cut off
         backups.stop()
         _drop_all_hands_free_timers()
         keeper.stop()
@@ -5536,6 +5540,7 @@ class Job:
         self.queued: set[str] = set()
         self.current: int | None = None       # chapter being worked on right now
         self.kind: str = TASK_TRANSLATE       # what is being done to it
+        self.force = False                    # and whether it was asked for again
         self.history: list[dict] = []         # every event so far, replayed on (re)connect
         self.subscribers: list[asyncio.Queue] = []  # one queue per live SSE consumer
         self.done = False
@@ -6140,6 +6145,7 @@ async def _run_worker(job: Job, cfg: Config) -> None:
         idx, force, kind = item
         job.current = idx
         job.kind = kind
+        job.force = force
         job.item_started_at = time.time()
         # A page item's index is a page sequence number, so it must NOT be looked up
         # in the chapter map below — after a build, page 5 and chapter 5 both exist.
@@ -6375,6 +6381,95 @@ async def _run_worker_guarded(job: Job, cfg: Config) -> None:
             # A normal finish and the rate-limit give-up both publish their own
             # terminal event; this only fires when the worker died on the way there.
             job.publish({"type": "done", "totals": None, "current": None, "pending": []})
+
+
+# ---- the queue on disk: a crash or a restart must not lose what was waiting -----------
+_QUEUE_SAVE_EVERY = 3.0
+_QUEUE_TELL_AFTER = 20.0      # the icon by the clock needs a moment before it can pop up
+_queue = queue_file.QueueFile()
+
+
+def _live_queue() -> dict:
+    """Every chapter in progress or waiting. Pages are left out: they go back to "not read"
+    at startup by themselves, and so does what hands-free queued."""
+    out = {}
+    for job in list(_jobs.values()):
+        if job.done or job.cancelled:
+            continue
+        items = [(r["index"], r["force"], r["kind"]) for r in job.resumable()]
+        if (job.current is not None and job.kind not in PAGE_TASK_KINDS
+                and not (job.kind == TASK_TRANSLATE and job.current in job.hands_free_chapters)):
+            items.insert(0, (job.current, job.force, job.kind))
+        if items:
+            out[job.pid] = {"name": _novel_name(job), "items": items}
+    return out
+
+
+def _save_queue() -> None:
+    try:
+        _queue.save(_live_queue())
+    except Exception as exc:  # noqa: BLE001 — a full disk must not stop translating
+        errors.log_error(errors.explain(exc), where="queue-file")
+
+
+async def _keep_queue_file() -> None:
+    started, told = time.monotonic(), False
+    while True:
+        await asyncio.sleep(_QUEUE_SAVE_EVERY)
+        await run_in_threadpool(_save_queue)
+        if not told and time.monotonic() - started > _QUEUE_TELL_AFTER:
+            told = True
+            n = sum(e["count"] for e in await run_in_threadpool(_left_over))
+            if n:
+                remote.notify("Unfinished chapters",
+                              f"{n} chapter{'' if n == 1 else 's'} still waiting from before "
+                              "Night Reader closed. Open Activity to carry on.")
+
+
+def _left_over() -> list[dict]:
+    """What the last run didn't get to, novel by novel, less what turned out finished."""
+    out = []
+    for pid, entry in list(_queue.left.items()):
+        project = pj.get_project(pid)
+        if project is None:
+            _queue.take(pid)
+            continue
+        cfg = pj.project_config(load_global_config(), project)
+        items = queue_file.unfinished(entry, State.load(cfg.paths.state_file).chapters)
+        if not items:
+            _queue.take(pid)
+            continue
+        out.append({"pid": pid, "name": project.get("name") or entry["name"],
+                    "count": len(items), "indices": [i for i, _f, _k in items]})
+    return out
+
+
+@app.post("/api/queue/left-over/{pid}/resume")
+async def resume_left_over(pid: str) -> dict:
+    """Queue again what a crash or a restart cut off."""
+    _, cfg = project_cfg(pid)
+    if pid not in _queue.left:
+        raise HTTPException(404, "Nothing is left over for this novel.")
+    # As start_translation does: the document may have changed since.
+    await run_in_threadpool(get_chapters, pid, cfg, True)
+    if pid in _offline_projects:
+        raise HTTPException(409, "This novel's source document can't be reached right now, so "
+                            "its chapters can't be translated. Try again when it can.")
+    entry = _queue.take(pid)
+    if entry is None:
+        raise HTTPException(404, "Nothing is left over for this novel.")
+    try:
+        state = await run_in_threadpool(State.load, cfg.paths.state_file)
+        items = [i for i in queue_file.unfinished(entry, state.chapters) if i[2] in TASK_KINDS]
+        return _enqueue_task(pid, cfg, items) if items else {"queued": []}
+    except Exception:
+        _queue.put_back(pid, entry)
+        raise
+
+
+@app.post("/api/queue/left-over/{pid}/dismiss")
+def dismiss_left_over(pid: str) -> dict:
+    return {"ok": True, "dismissed": _queue.take(pid) is not None}
 
 
 def _spawn_worker(pid: str, cfg: Config, job: Job) -> None:
@@ -7167,6 +7262,7 @@ def activity_snapshot(*, brief: bool = False) -> dict:
     }
     if not brief:
         out["failed"] = report["failed"]
+        out["left_over"] = _left_over()
     return out
 
 
