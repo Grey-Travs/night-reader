@@ -117,6 +117,7 @@ from . import quick_look
 from . import remote
 from . import projects as pj
 from . import series as series_mod
+from . import site_health
 from . import stats as stats_mod
 from . import telegram_bot
 from . import variants as variants_mod
@@ -4918,6 +4919,26 @@ def posting_adapter(site: str = "meiko") -> dict:
         return posting.load_adapter(site)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+class SiteHealth(BaseModel):
+    status: str
+    problems: list[str] = Field(default_factory=list)
+    version: str = ""
+
+
+@app.get("/api/posting/health")
+def posting_health() -> dict:
+    return site_health.load()
+
+
+@app.post("/api/posting/health")
+def record_posting_health(body: SiteHealth) -> dict:
+    """What the extension saw when it checked that meiko still works as posting expects."""
+    if site_health.record(body.status, body.problems, body.version):
+        remote.notify("meiko has changed",
+                      "Hold off posting. The Posting page says what is different.")
+    return site_health.load()
 
 
 class ImportTargets(BaseModel):

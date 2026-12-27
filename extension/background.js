@@ -99,6 +99,9 @@ const HANDLERS = {
       sid, target_id: targetId, rows, mode, source, titles, prices,
     }),
 
+  // Whether the site still has the shape posting expects (health.js decides).
+  health: ({ status, problems, version }) => post('/api/posting/health', { status, problems, version }),
+
   // --- reading a published novel back into the library --------------------
   //
   // Same reason these live here rather than in the content script: the worker has

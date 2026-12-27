@@ -266,6 +266,7 @@ export const api = {
   // What a posting run would do. Writes nothing and opens no browser — this is the gate
   // in front of the free/paid cutoff, which is painful to change once readers have been
   // through a chapter.
+  siteHealth: () => get('/api/posting/health'),
   postingAvailable: () => get('/api/posting/available'),
   postingPlan: (sid, { targetId, start, end } = {}) => {
     const q = new URLSearchParams({ sid })

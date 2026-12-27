@@ -17,6 +17,8 @@ activity.json
 backup.json
 # Work still queued, so it can be offered again after a restart (see server/queue_file.py).
 queue.json
+# Whether meiko still works as posting expects, as last seen (see server/site_health.py).
+site_health.json
 
 # Personal config (holds your settings; copy from config.example.toml)
 config.toml

@@ -27,6 +27,7 @@ vi.mock('../api', () => ({
   api: {
     listSeries: vi.fn(),
     postingAvailable: vi.fn(() => Promise.resolve({ series: [] })),
+    siteHealth: vi.fn(() => Promise.resolve({ status: 'ok', problems: [], checked_at: 1 })),
     postingPlan: vi.fn(),
     postingRun: vi.fn(),
     startPostingRun: vi.fn(),

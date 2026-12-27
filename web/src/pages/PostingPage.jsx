@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { SkeletonRows } from '../components/ui'
 import AvailableToPost from '../components/AvailableToPost'
 import NewChaptersNote from '../components/NewChaptersNote'
+import SiteHealth from '../components/SiteHealth'
 import { useToast } from '../toast'
 import { useConfirm } from '../confirm'
 import {
@@ -56,6 +57,8 @@ export default function PostingPage() {
           extension does the posting from whichever meiko.studio tab is open.
         </p>
       </div>
+
+      <SiteHealth />
 
       {c.error && (
         <div className="mb-4 rounded-card px-3 py-2 text-sm pill-review">

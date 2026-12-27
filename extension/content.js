@@ -1835,6 +1835,45 @@ function watchLocation() {
   }, 1000)
 }
 
+// How often one series page is looked at. The look costs one GET, without chapter text.
+const HEALTH_EVERY_MS = 30 * 60 * 1000
+let healthAt = 0
+let healthFor = ''
+
+/**
+ * Tell Night Reader whether the site still works the way posting expects.
+ *
+ * Read-only and best-effort, and never awaited by the caller: it must not delay or stop a
+ * run. The run keeps its own guards; this is so a change is known BEFORE one is started.
+ */
+async function checkHealth() {
+  let pinned
+  try { pinned = uidsFromUrl() } catch { return }
+  if (healthFor === pinned.series_uid && Date.now() - healthAt < HEALTH_EVERY_MS) return
+  healthFor = pinned.series_uid
+  healthAt = Date.now()
+  const look = { rows: [], records: null, layoutError: '', readError: '', signedOut: false }
+  try {
+    look.rows = scrapeChapterList(await adapterOnce()).map((r) => r.title)
+  } catch (e) {
+    if (!e.layout) return // Night Reader is closed, so there is nobody to tell
+    look.layoutError = e.message
+  }
+  try {
+    const res = await api('GET', '/app/chapter', { ...pinned, userid: observedParam('userid') })
+    look.records = Array.isArray(res?.data)
+      ? res.data.filter((r) => !['studio', 'series'].includes(recordKind(r)))
+      : res?.data ?? null
+  } catch (e) {
+    look.readError = e.message
+    look.signedOut = isAuthFailure(e.message)
+  }
+  const { status, problems } = nrSiteHealth(look)
+  // Nothing learned (a page still loading, a site hiccup): look again in a few minutes.
+  if (status === 'unknown') { healthAt = Date.now() - HEALTH_EVERY_MS + 3 * 60 * 1000; return }
+  ask('health', { status, problems, version: chrome.runtime.getManifest().version }).catch(() => {})
+}
+
 /**
  * Ask whether Night Reader has queued a run for this series, and if so, do it.
  *
@@ -1846,6 +1885,7 @@ function watchLocation() {
 async function checkForWork() {
   if (busy || !ctx.found || !ctx.resolved) return
   if (await renewIfExpired()) return
+  checkHealth()
   try {
     const rows = scrapeChapterList(await adapterOnce())
     pushSiteList(rows)

@@ -1,0 +1,83 @@
+"""The meiko indicator: it speaks up when the site changes, and only then."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+import server.app as A
+import server.site_health as H
+
+EXT = Path(__file__).resolve().parent.parent / "extension"
+RECORD = {"id": 1, "uid": "u", "series_uid": "s", "displayName": "Chapter 1",
+          "state": "public", "type": "notes", "paid": 0, "coins": 1}
+
+
+def without(field):
+    return {k: v for k, v in RECORD.items() if k != field}
+
+
+LOOKS = {
+    "all well": ({"rows": ["Chapter  1"], "records": [RECORD]}, "ok"),
+    "table not on screen": ({"rows": [], "records": [RECORD]}, "ok"),
+    "a page of the table": ({"rows": ["Chapter 9", "chapter 1"], "records": [RECORD]}, "ok"),
+    "one odd record": ({"rows": [], "records": [without("paid"), RECORD]}, "ok"),
+    "table layout": ({"layoutError": "x", "rows": [], "records": [RECORD]}, "changed"),
+    "wrong column": ({"rows": ["46", "12"], "records": [RECORD]}, "changed"),
+    "field gone": ({"rows": [], "records": [without("coins")]}, "changed"),
+    "new form": ({"rows": [], "records": {"items": []}}, "changed"),
+    "address gone": ({"rows": [], "readError": "refused it (HTTP 404)"}, "changed"),
+    "signed out": ({"rows": [], "readError": "Token not vaild", "signedOut": True}, "signed-out"),
+    "a hiccup": ({"rows": [], "readError": "did not answer in time"}, "unknown"),
+    "server trouble": ({"rows": [], "readError": "refused it (HTTP 502)"}, "unknown"),
+    "no chapters yet": ({"rows": [], "records": []}, "unknown"),
+}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_what_counts_as_a_change():
+    script = ("const fs=require('fs');const v=require('vm');const c=v.createContext({});"
+              "for(const f of ['titles.js','health.js'])v.runInContext(fs.readFileSync(process.argv[1]+'/'+f,'utf8'),c);"
+              "c.L=JSON.parse(fs.readFileSync(0,'utf8'));"
+              "console.log(v.runInContext('JSON.stringify(L.map(nrSiteHealth))',c))")
+    out = subprocess.run(["node", "-e", script, str(EXT)], capture_output=True, encoding="utf-8",
+                         input=json.dumps([look for look, _ in LOOKS.values()]), check=True)
+    for (name, (_, want)), got in zip(LOOKS.items(), json.loads(out.stdout)):
+        assert got["status"] == want, name
+        assert bool(got["problems"]) == (want == "changed"), name
+
+
+def test_the_extension_loads_the_check_before_the_code_that_uses_it():
+    scripts = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))["content_scripts"][1]["js"]
+    assert scripts.index("titles.js") < scripts.index("health.js") < scripts.index("content.js")
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("NR_SITE_HEALTH", str(tmp_path / "h.json"))
+    return TestClient(A.app, base_url="http://localhost", client=("127.0.0.1", 50000))
+
+
+def test_a_change_is_told_once_and_cleared_by_a_good_look(client, monkeypatch):
+    told = []
+    monkeypatch.setattr(A.remote, "notify", lambda *a: told.append(a))
+    url = "/api/posting/health"
+    assert client.get(url).json()["status"] == "unknown"
+    client.post(url, json={"status": "ok"})
+    for _ in range(3):
+        got = client.post(url, json={"status": "changed", "problems": ["moved"]}).json()
+    assert got["problems"] == ["moved"] and got["ok_at"] and len(told) == 1
+    assert client.post(url, json={"status": "signed-out"}).json()["status"] == "changed"
+    assert client.post(url, json={"status": "ok"}).json()["problems"] == []
+    client.post(url, json={"status": "nonsense"})
+    assert client.get(url).json()["status"] == "ok"
+
+
+def test_an_old_answer_is_marked_old(tmp_path, monkeypatch):
+    monkeypatch.setenv("NR_SITE_HEALTH", str(tmp_path / "h.json"))
+    H.record("ok", [], now=1000.0)
+    assert H.load(now=2000.0)["stale"] is False
+    assert H.load(now=1000.0 + H.STALE_S + 1)["stale"] is True
