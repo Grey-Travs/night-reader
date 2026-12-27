@@ -1852,11 +1852,26 @@ async function checkHealth() {
   if (healthFor === pinned.series_uid && Date.now() - healthAt < HEALTH_EVERY_MS) return
   healthFor = pinned.series_uid
   healthAt = Date.now()
+  let adapter
+  try { adapter = await adapterOnce() } catch { return } // Night Reader is closed: nobody to tell
+  const verdict = await nrSettledHealth(
+    () => lookAtSite(adapter, pinned),
+    () => seriesUidOrEmpty() === pinned.series_uid,
+    () => sleep(4000),
+  )
+  if (!verdict) { healthFor = ''; return } // left for another page part-way
+  const { status, problems } = verdict
+  // Nothing learned (a page still loading, a site hiccup): look again in a few minutes.
+  if (status === 'unknown') { healthAt = Date.now() - HEALTH_EVERY_MS + 3 * 60 * 1000; return }
+  ask('health', { status, problems, version: chrome.runtime.getManifest().version }).catch(() => {})
+}
+
+/** One reading of the chapter table and of the site's own answer, for health.js to judge. */
+async function lookAtSite(adapter, pinned) {
   const look = { rows: [], records: null, layoutError: '', readError: '', signedOut: false }
   try {
-    look.rows = scrapeChapterList(await adapterOnce()).map((r) => r.title)
+    look.rows = scrapeChapterList(adapter).map((r) => r.title)
   } catch (e) {
-    if (!e.layout) return // Night Reader is closed, so there is nobody to tell
     look.layoutError = e.message
   }
   try {
@@ -1868,10 +1883,7 @@ async function checkHealth() {
     look.readError = e.message
     look.signedOut = isAuthFailure(e.message)
   }
-  const { status, problems } = nrSiteHealth(look)
-  // Nothing learned (a page still loading, a site hiccup): look again in a few minutes.
-  if (status === 'unknown') { healthAt = Date.now() - HEALTH_EVERY_MS + 3 * 60 * 1000; return }
-  ask('health', { status, problems, version: chrome.runtime.getManifest().version }).catch(() => {})
+  return look
 }
 
 /**

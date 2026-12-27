@@ -49,3 +49,25 @@ function nrSiteHealth(look) {
   // Nothing readable proves nothing: a slow page, or a novel with no chapters yet.
   return { status: records && records.length ? 'ok' : 'unknown', problems }
 }
+
+/**
+ * The verdict once the page has settled, or null if it was left meanwhile.
+ *
+ * Clicking into a novel changes the address about a second before the table: until then
+ * the studio's own list is still on screen, and its second column says "novel" on every
+ * row. Read in that gap, a perfectly healthy site looked like a shifted column. So "changed"
+ * has to still be true several seconds later; anything else is believed at once.
+ *
+ * @param take       reads the page afresh and resolves to a look, as nrSiteHealth takes it
+ * @param stillHere  whether the page is still the one being asked about
+ * @param pause      waits between looks
+ */
+async function nrSettledHealth(take, stillHere, pause, looks = 4) {
+  for (let n = 1; ; n += 1) {
+    const verdict = nrSiteHealth(await take())
+    if (!stillHere()) return null
+    if (verdict.status !== 'changed' || n >= looks) return verdict
+    await pause()
+    if (!stillHere()) return null
+  }
+}

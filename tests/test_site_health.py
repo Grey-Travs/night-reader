@@ -50,6 +50,24 @@ def test_what_counts_as_a_change():
         assert bool(got["problems"]) == (want == "changed"), name
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_a_table_still_showing_the_last_page_is_not_a_change():
+    """Seen on the real site: the address changes a second before the table does."""
+    script = """
+const fs=require('fs'),v=require('vm');const c=v.createContext({});
+for(const f of ['titles.js','health.js'])v.runInContext(fs.readFileSync(process.argv[1]+'/'+f,'utf8'),c);
+const rec=JSON.parse(process.argv[2]);
+const old={rows:['novel','novel'],records:[rec]}, good={rows:['Chapter 1'],records:[rec]};
+async function run(seq, left=99){let i=0,waits=0;
+  const r=await c.nrSettledHealth(async()=>seq[Math.min(i++,seq.length-1)],()=>i<left,async()=>{waits++});
+  return [r&&r.status,i,waits]}
+(async()=>console.log(JSON.stringify([await run([old,good]),await run([good]),await run([old]),await run([old],1)])))()
+"""
+    out = subprocess.run(["node", "-e", script, str(EXT), json.dumps(RECORD)],
+                         capture_output=True, encoding="utf-8", check=True)
+    assert json.loads(out.stdout) == [["ok", 2, 1], ["ok", 1, 0], ["changed", 4, 3], [None, 1, 0]]
+
+
 def test_the_extension_loads_the_check_before_the_code_that_uses_it():
     scripts = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))["content_scripts"][1]["js"]
     assert scripts.index("titles.js") < scripts.index("health.js") < scripts.index("content.js")
