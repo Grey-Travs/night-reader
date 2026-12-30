@@ -21,6 +21,14 @@ beforeEach(() => {
 })
 
 describe('The novel list', () => {
+  it('leaves a put-away copy out of what is missing, and offers the cover to save', async () => {
+    api.novels.mockResolvedValue({ novels: [row({ picture: 5 }), row({ id: 'c3', name: 'Old', series: false, archived: true, nu_url: '', meiko_url: '' })] })
+    show()
+    expect(await screen.findByText('Old copy, archived')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Not on meiko 0' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Cover ↓' }).getAttribute('href')).toBe('/pic/a1?v=5&download=true')
+  })
+
   it('shows both links and the counts, and narrows to what is missing', async () => {
     show()
     expect((await screen.findByRole('link', { name: 'NovelUpdates ↗' })).getAttribute('href')).toContain('/series/alpha/')

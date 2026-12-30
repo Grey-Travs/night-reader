@@ -99,6 +99,8 @@ async def take_in(pid: str) -> dict:
     chapters = await run_in_threadpool(core.get_chapters, pid, cfg, True)
     if pid in core._offline_projects:
         raise HTTPException(409, "That document can't be opened right now.")
+    if pid in core._tabs_waiting or pid in core._tabs_unclear:
+        return {"queued": []}  # still found, for when its tabs are in order
     # Only what is still exactly where it was found; anything else is looked at again.
     keys = {(f["index"], f["key"]) for f in found}
     items = [(c.index, False, core.TASK_TRANSLATE) for c in chapters

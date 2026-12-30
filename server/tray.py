@@ -66,6 +66,10 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def _posting(snap: dict) -> tuple[dict | None, int, float | None]:
     """The novel being posted (or first in line), how many wait behind it, and when all of
     them should be up."""
@@ -432,7 +436,8 @@ class Tray:
                 self._popups.add(title, body, link)
             elif self._icon is not None:
                 # Windows takes this and says nothing when Focus Assist then hides it.
-                self._icon.notify(body or title, title)
+                # It refuses a title over 63 characters, and the text over 255.
+                self._icon.notify(_clip(body or title, 255), _clip(title, 63))
         except Exception as exc:  # noqa: BLE001 - a missed pop-up is not worth an error dialog
             _log(f"a {style} pop-up could not be shown: {exc!r}")
 

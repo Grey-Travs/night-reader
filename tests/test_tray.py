@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import os
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -313,3 +314,13 @@ def test_the_dot_follows_posting():
     assert tray.dot(_snap(posting=[_post(state="stalled")])) == "waiting"
     assert tray.dot(_snap(posting=[_post(state="failed")])) == "failed"
     assert "⚠ Posting Alpha stopped at 11 of 31" in tray.menu_lines(_snap(posting=[_post(state="failed")]))
+
+
+def test_a_corner_notice_with_a_long_title_is_cut_not_dropped(monkeypatch):
+    from server import activity
+    icon, *_ = _tray()
+    shown = []
+    icon._icon = types.SimpleNamespace(notify=lambda text, title: shown.append((len(text), len(title))))
+    monkeypatch.setattr(activity, "load_settings", lambda: {"popup_style": "corner"})
+    icon.pop_up("Posting finished: " + "N" * 90, "b" * 400)
+    assert shown == [(255, 63)]

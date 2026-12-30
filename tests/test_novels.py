@@ -1,13 +1,23 @@
 """The novel list: links, counts, pictures, and writing a synopsis when there is none."""
 
+import io
+
+from PIL import Image
+
 import server.app as A
 import server.posting as posting
 import server.projects as pj
 import server.setup_novel as setup_novel
 from tests.test_today import client, linked, novel  # noqa: F401
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 20
-JPG = b"\xff\xd8\xff" + b"0" * 20
+
+def picture(w, h, kind="JPEG"):
+    out = io.BytesIO()
+    Image.new("RGB", (w, h), "navy").save(out, kind)
+    return out.getvalue()
+
+
+PNG, JPG = picture(30, 40, "PNG"), picture(30, 40)
 
 
 def rows(client):  # noqa: F811
@@ -55,6 +65,25 @@ def test_a_picture_is_known_by_its_bytes_and_replaces_the_last(client):  # noqa:
     shown = client.get(f"/api/novels/{pid}/picture")
     assert (shown.content, shown.headers["content-type"]) == (JPG, "image/jpeg")
     assert [p.name for p in (pj.PROJECTS_DIR / pid).glob("cover.*")] == ["cover.jpg"]
+
+
+def test_a_picture_is_cut_to_what_meiko_takes(client):  # noqa: F811
+    pid = novel("Beta", 1, 1)
+    for size, cut in (((300, 450), (300, 400)), ((300, 427), (300, 400)), ((900, 400), (300, 400)),
+                      ((301, 402), (300, 400))):
+        client.post(f"/api/novels/{pid}/picture", content=picture(*size))
+        assert Image.open(io.BytesIO(client.get(f"/api/novels/{pid}/picture").content)).size == cut
+    assert client.post(f"/api/novels/{pid}/picture", content=b"\xff\xd8\xff" + b"0" * 20).status_code == 400
+    saved = client.get(f"/api/novels/{pid}/picture?download=true").headers["content-disposition"]
+    assert saved == "attachment; filename*=UTF-8''Beta.jpg"
+
+
+def test_a_picture_stays_when_the_document_joins_a_series(client):  # noqa: F811
+    pid = novel("Beta", 1, 1)
+    client.post(f"/api/novels/{pid}/picture", content=JPG)
+    sid = linked(client, "Beta", [pid])
+    assert rows(client)["Beta"]["picture"]
+    assert client.get(f"/api/novels/{sid}/picture").content == JPG
 
 
 def test_a_synopsis_is_written_from_the_first_chapters_and_not_saved(client, monkeypatch):  # noqa: F811

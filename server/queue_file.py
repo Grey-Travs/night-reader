@@ -87,6 +87,15 @@ class QueueFile:
         with self._lock:
             return self.left.pop(pid, None)
 
+    def renumber(self, pid: str, moves: dict, deleted=()) -> None:
+        """Its tabs moved: what is left over goes with them."""
+        with self._lock:
+            entry = self.left.get(pid)
+            if entry:
+                self.left[pid] = {**entry, "items": [
+                    (moves.get(i, i), force, kind) for i, force, kind in entry["items"]
+                    if i not in deleted]}
+
     def put_back(self, pid: str, entry: dict) -> None:
         with self._lock:
             self.left[pid] = entry

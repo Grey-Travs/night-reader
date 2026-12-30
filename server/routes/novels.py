@@ -12,10 +12,12 @@ import csv
 import io
 import re
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict
 
 from translation_bot.glossary import Glossary
@@ -58,8 +60,13 @@ def _members(record: dict, is_series: bool) -> list[str]:
     return series_mod.member_ids(record) if is_series else [record["id"]]
 
 
-def _picture(folder: Path) -> Path | None:
-    return next((p for ext in _PICTURES if (p := folder / f"cover.{ext}").is_file()), None)
+def _picture(record: dict, is_series: bool) -> Path | None:
+    """Its own, or the one a document had before it joined this series."""
+    folders = [_folder(record["id"], is_series)]
+    if is_series:
+        folders += [pj.PROJECTS_DIR / pid for pid in series_mod.member_ids(record)]
+    return next((p for folder in folders for ext in _PICTURES
+                 if (p := folder / f"cover.{ext}").is_file()), None)
 
 
 def _row(record: dict, is_series: bool) -> dict:
@@ -67,7 +74,7 @@ def _row(record: dict, is_series: bool) -> dict:
     parts = [p for p in map(pj.get_project, pids) if p] if is_series else [record]
     target = next((t for t in record.get("publish_targets") or [] if t.get("series_url")), None)
     site = posting.load_site(record["id"], target["id"]) if target else {"titles": []}
-    picture = _picture(_folder(record["id"], is_series))
+    picture = _picture(record, is_series)
     return {
         "id": record["id"], "series": is_series, "name": record.get("name") or "",
         "status": record.get("status") or pj.DEFAULT_STATUS,
@@ -145,13 +152,32 @@ def _kind(data: bytes) -> str | None:
     return "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
 
 
+def _three_by_four(data: bytes) -> tuple[bytes, str]:
+    """The picture at 0.75:1, the only shape meiko takes, cut evenly from the long side."""
+    with Image.open(io.BytesIO(data)) as raw:
+        turned = raw.getexif().get(0x0112, 1) != 1
+        picture = ImageOps.exif_transpose(raw) if turned else raw
+        w, h = picture.size
+        if w * 4 == h * 3 and not turned:
+            return data, _kind(data) or "jpg"
+        part = min(w // 3, h // 4)
+        left, top = (w - part * 3) // 2, (h - part * 4) // 2
+        out = io.BytesIO()
+        picture.convert("RGB").crop((left, top, left + part * 3, top + part * 4)).save(
+            out, "JPEG", quality=95, subsampling=0)
+    return out.getvalue(), "jpg"
+
+
 @router.post("/api/novels/{nid}/picture")
 async def set_picture(nid: str, request: Request) -> dict:
     record, is_series = _novel(nid)
     data = await core._image_body(request)
-    kind = _kind(data)
-    if kind is None:
+    if _kind(data) is None:
         raise HTTPException(400, "The picture has to be a JPG, PNG or WebP.")
+    try:
+        data, kind = await run_in_threadpool(_three_by_four, data)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise HTTPException(400, "That picture can't be opened. Try another copy of it.") from exc
 
     def store() -> dict:
         folder = _folder(nid, is_series)
@@ -166,13 +192,16 @@ async def set_picture(nid: str, request: Request) -> dict:
 
 
 @router.get("/api/novels/{nid}/picture")
-def get_picture(nid: str) -> FileResponse:
-    _record, is_series = _novel(nid)
-    path = _picture(_folder(nid, is_series))
+def get_picture(nid: str, download: bool = False) -> FileResponse:
+    record, is_series = _novel(nid)
+    path = _picture(record, is_series)
     if path is None:
         raise HTTPException(404, "This novel has no picture yet.")
-    return FileResponse(path, media_type=_PICTURES[path.suffix[1:]],
-                        headers={"Cache-Control": "private, max-age=31536000"})
+    headers = {"Cache-Control": "private, max-age=31536000"}
+    if download:
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", record.get("name") or "").strip(" .") or "cover"
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(name + path.suffix)}"
+    return FileResponse(path, media_type=_PICTURES[path.suffix[1:]], headers=headers)
 
 
 # ---- a synopsis when there is none --------------------------------------------------------

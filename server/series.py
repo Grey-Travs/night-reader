@@ -540,7 +540,8 @@ def _keep_manual(fresh: list[dict], previous: dict | None) -> list[dict]:
     return out
 
 
-def resolve_mapping(series: dict, chapters_by_pid: dict[str, list]) -> dict:
+def resolve_mapping(series: dict, chapters_by_pid: dict[str, list],
+                    previous: dict | None = None) -> dict:
     """Resolve every member's chapters to global numbers.
 
     ``chapters_by_pid`` maps a member's project id to its ``Chapter`` list. It is passed
@@ -550,10 +551,13 @@ def resolve_mapping(series: dict, chapters_by_pid: dict[str, list]) -> dict:
     A member missing from ``chapters_by_pid`` (offline, or never fetched) keeps whatever
     rows the stored mapping already had, so one unreachable document cannot blank out the
     numbering for the whole series.
+
+    ``previous`` stands in for the stored members, for one whose tabs have just moved.
     """
     from translation_bot.chapter_numbers import infer_mapping
 
-    previous = (load_mapping(series["id"]) or {}).get("members") or {}
+    if previous is None:
+        previous = (load_mapping(series["id"]) or {}).get("members") or {}
     members: dict[str, dict] = {}
     running = 0
     # Every global the members BEFORE this one already hold. It is what lets infer_mapping

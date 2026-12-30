@@ -97,6 +97,7 @@ from . import pages as pages_mod
 from . import pdf_pages
 from . import queue_file
 from . import quick_look
+from . import realign
 from . import remote
 from . import projects as pj
 from . import series as series_mod
@@ -124,6 +125,10 @@ async def _lifespan(_app: FastAPI):
     _LOOP = asyncio.get_running_loop()
     # No job survives a restart, so a page the last run left queued or mid-read is
     # waiting for work that will never come. Hand those back before serving anything.
+    try:
+        await run_in_threadpool(realign.recover)
+    except Exception as exc:  # noqa: BLE001 — one novel must not keep the app from opening
+        errors.log_error(errors.explain(exc), where="realign/recover")
     await run_in_threadpool(_release_stranded_pages)
     await run_in_threadpool(_queue.open)
     # Then carry on with what the phone sent, without holding up the first request.
@@ -727,7 +732,129 @@ def _local_chapters(pid: str) -> list[Chapter]:
     return chapters
 
 
+# Novels whose document was rearranged while they were being worked on: read again, and put
+# right, once that is over.
+_tabs_waiting: set[str] = set()
+# Novels whose chapters could not be matched to their tabs for certain. Not translated until
+# they can be: it would write over the English of another chapter.
+_tabs_unclear: set[str] = set()
+_tabs_moving: set[str] = set()   # being put right this moment
+_tabs_moved: dict[str, dict] = {}  # what was put right, for the chapter list to say for a while
+
+
+def _is_working(pid: str) -> bool:
+    job = _jobs.get(_active_job_by_project.get(pid) or "")
+    return job is not None and not job.done
+
+
+def _follow_tabs(pid: str, cfg: Config, new: list[Chapter]) -> bool:
+    """Move a novel's translations and numbers with its tabs. Call before the new reading is
+    stored, because the last one is the evidence of where each tab was.
+
+    False when that has to wait for work in progress; the caller then keeps the old reading,
+    so the tab a chapter is on does not change under the worker.
+    """
+    realign.recover(pid)
+    old = pj.load_cached_source(pid) if (pj.PROJECTS_DIR / pid / "source.json").exists() else []
+    pdir = pj.PROJECTS_DIR / pid
+    try:
+        moves, deleted = realign.plan(pdir, old, new)
+    except realign.Unclear:
+        _tabs_unclear.add(pid)
+        return not _is_working(pid)
+    _tabs_unclear.discard(pid)
+    shifted = {i: to for i, to in moves.items() if i != to}
+    same = [c.metrics.content_hash for c in old] == [c.metrics.content_hash for c in new]
+    if not shifted and not deleted and (same or not old):
+        return True
+    _tabs_moving.add(pid)
+    try:
+        if _is_working(pid) and (shifted or deleted):
+            return False
+        with _state_lock(cfg.paths.state_file):
+            documents: dict[Path, dict] = {}
+            series = series_mod.series_for_project(pid)
+            added: list[int] = []
+            if series:
+                others = {m: _local_member_chapters(m)
+                          for m in series_mod.member_ids(series) if m != pid}
+                stored = series_mod.load_mapping(series["id"])
+                mapping = realign.numbering(series, pid, moves, old, new, others)
+                if mapping:
+                    def used(doc: dict) -> set[int]:
+                        return {r["global"] for r in doc["members"][pid]["rows"]
+                                if isinstance(r.get("global"), int)}
+                    added = sorted(used(mapping) - used(stored))
+                    if mapping != stored:
+                        documents[series_mod.mapping_path(series["id"])] = mapping
+                if shifted or deleted:
+                    for target in series.get("publish_targets") or []:
+                        ledger = posting.load_ledger(series["id"], target["id"])
+                        for e in ledger.get("entries") or []:
+                            if e.get("project_id") == pid:
+                                e["index"] = moves.get(e.get("index"), e.get("index"))
+                        if ledger.get("entries"):
+                            documents[posting.ledger_path(series["id"], target["id"])] = ledger
+            if shifted or deleted:
+                realign.apply(pid, moves, deleted, len(new), documents)
+            else:
+                for path, doc in documents.items():
+                    realign._write(path, doc)
+        if shifted or deleted:
+            _queue.renumber(pid, moves, deleted)
+            holder = series or pj.get_project(pid)
+            ending = (holder or {}).get("ending") or {}
+            if ending.get("project_id") == pid and ending.get("index") in shifted:
+                ending["index"] = shifted[ending["index"]]
+                (series_mod.write_series if series else pj.save_project)(holder)
+            activity.invalidate()
+            _tabs_moved[pid] = {"count": len(shifted), "removed": len(deleted), "numbered": added,
+                                "at": time.time()}
+    finally:
+        _tabs_moving.discard(pid)
+    return True
+
+
+def _store_reading(pid: str, cfg: Config, chapters: list[Chapter]) -> list[Chapter]:
+    """Take in a document as just read, and return the chapters to go by."""
+    with file_lock(pj.PROJECTS_DIR / pid / "source.json"):
+        try:
+            follow = _follow_tabs(pid, cfg, chapters)
+        except Exception as exc:  # noqa: BLE001 — all put back; the page then says so
+            errors.log_error(errors.explain(exc), where=f"realign/{pid}")
+            _tabs_unclear.add(pid)
+            follow = True
+        if not follow:
+            _tabs_waiting.add(pid)
+            return _chapter_cache.get(pid) or pj.load_cached_source(pid)
+        if pid in _tabs_unclear:
+            return chapters  # the last reading is the only evidence of where each tab was
+        # Snapshot the source so this novel is self-contained from now on
+        # (readable with its Korean source on any device, copyable, backup-able).
+        try:
+            pj.cache_source(pid, chapters)
+        except OSError:
+            pass  # caching is best-effort; never block reading on it
+        return chapters
+
+
+def _tabs_settled(pid: str) -> None:
+    """Refuse to translate while chapters and tabs don't match up."""
+    if pid in _tabs_unclear:
+        raise HTTPException(409, "This novel's document was rearranged, and Night Reader can't "
+                            "tell which tab every finished chapter belongs to. Nothing was "
+                            "changed. Put the tabs back in their old order, or ask for help, "
+                            "before translating it.")
+    if pid in _tabs_waiting or pid in _tabs_moving:
+        raise HTTPException(409, "This novel's tabs were moved while it is being worked on. "
+                            "They are put in order when that finishes; translate the new "
+                            "chapters then.")
+
+
 def get_chapters(pid: str, cfg: Config, refresh: bool = False) -> list[Chapter]:
+    if pid in _tabs_waiting and not _is_working(pid):
+        _tabs_waiting.discard(pid)
+        refresh = True
     if refresh or pid not in _chapter_cache:
         project = pj.get_project(pid) or {}
         if project.get("source_type") in ("text", "images"):
@@ -744,13 +871,7 @@ def get_chapters(pid: str, cfg: Config, refresh: bool = False) -> list[Chapter]:
                 chapters = extract_chapters(
                     doc, flatten_child_tabs=cfg.google.flatten_child_tabs
                 )
-                # Snapshot the source so this novel is self-contained from now on
-                # (readable with its Korean source on any device, copyable, backup-able).
-                try:
-                    pj.cache_source(pid, chapters)
-                except OSError:
-                    pass  # caching is best-effort; never block reading on it
-                _chapter_cache[pid] = chapters
+                _chapter_cache[pid] = _store_reading(pid, cfg, chapters)
                 _offline_projects.discard(pid)
             except Exception:
                 # The source doc can't be fetched here (no access under this device's
@@ -919,8 +1040,8 @@ def index_drift(chapters: list, state, rows: list[dict]) -> dict | None:
 
     What tells drift from a real edit is evidence the app already holds: the recorded
     ``source_hash`` turning up somewhere ELSE in the same document. This is the read-only
-    half of ``tools/realign_chapter_indices.py::plan`` and keeps all THREE of its
-    refusals, so the banner can never name a command that would then refuse to run.
+    half of server/realign.py, which moves them by itself when a document is read. What is
+    left for this to report is a novel it could not do that for.
 
     Costs nothing on a healthy novel: nothing stale means it returns before building
     anything, and a genuinely edited chapter's old hash is nowhere to be found.
@@ -2879,6 +3000,9 @@ def list_chapters(pid: str, refresh: bool = False) -> dict:
             # from a cached source, so "drifted" there would be an artefact of the cache,
             # and the page has no Translate button to warn away from anyway.
             "index_drift": None if offline else index_drift(chapters, state, rows),
+            "tabs_moved": next((m for m in [_tabs_moved.get(pid)]
+                                if m and time.time() - m["at"] < 600), None),
+            "tabs_waiting": pid in _tabs_waiting,
             "series": _series_brief(series, mapping, pid)}
 
 
@@ -3336,7 +3460,7 @@ app.include_router(_glossary_routes.router)
 
 # ----------------------------------------------------------------------------- series
 from .routes import series as _series_routes  # noqa: E402
-from .routes.series import _number_new_chapters, require_series  # noqa: E402,F401
+from .routes.series import _local_member_chapters, _number_new_chapters, require_series  # noqa: E402,F401
 
 app.include_router(_series_routes.router)
 
@@ -4465,6 +4589,7 @@ async def resume_left_over(pid: str) -> dict:
     if entry is None:
         raise HTTPException(404, "Nothing is left over for this novel.")
     try:
+        _tabs_settled(pid)
         state = await run_in_threadpool(State.load, cfg.paths.state_file)
         items = [i for i in queue_file.unfinished(entry, state.chapters) if i[2] in TASK_KINDS]
         return _enqueue_task(pid, cfg, items) if items else {"queued": []}
@@ -4529,11 +4654,17 @@ async def start_translation(pid: str, req: TranslateRequest) -> dict:
     # read it, so a changed chapter re-translates and an unchanged one still short-circuits.
     # Run off the event loop: the fetch is blocking network I/O. Falls back to the local
     # snapshot + offline flag (below) if the doc genuinely can't be fetched here.
+    moved = _tabs_moved.get(pid)
     await run_in_threadpool(get_chapters, pid, cfg, True)
     if pid in _offline_projects:
         raise HTTPException(409, "This novel is in read-only saved mode — its source "
                             "document isn't available on this device, so it can't be "
                             "translated here.")
+    _tabs_settled(pid)
+    if req.indices and _tabs_moved.get(pid) is not moved:
+        # Ticked on a list that was out of date: the same number is another chapter now.
+        raise HTTPException(409, "The document's tabs had moved, so the chapters were just put "
+                            "back in order. Check the list and pick them again.")
     items = _resolve_items(pid, cfg, req)
     return _enqueue_task(pid, cfg, items)
 
@@ -4558,6 +4689,8 @@ def _enqueue_task(pid: str, cfg: Config, items: list[tuple[int, bool, str]], *,
             job.publish({"type": "queued", "added": added})
         return {"job_id": job.id, "queued": added, "already_running": True, **job.queue_state()}
 
+    if pid in _tabs_moving:
+        raise HTTPException(409, "This novel's chapters are being put in order. Try again in a moment.")
     job = Job(uuid.uuid4().hex, pid)
     added = job.enqueue(items, ahead_of_chapters=ahead)
     _spawn_worker(pid, cfg, job)

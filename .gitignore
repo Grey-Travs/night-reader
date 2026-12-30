@@ -57,3 +57,6 @@ web/dist/
 .claude/
 .vscode/
 .idea/
+
+# What was moved when a document was rearranged, as it was before (see server/realign.py).
+realign_backups/

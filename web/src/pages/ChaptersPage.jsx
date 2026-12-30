@@ -41,6 +41,8 @@ export default function ChaptersPage() {
   const confirm = useConfirm()
   const openReader = (index) => navigate(`/novel/${pid}/chapter/${index}`)
 
+  const moved = data?.tabs_moved
+
   const pronounFlagged = chapters.filter(isPronoun).length
 
   // Bulk pronoun repair for the whole novel. Confirmed because it rewrites saved
@@ -200,6 +202,19 @@ export default function ChaptersPage() {
           its own tabs, and the second must NOT be answered by re-translating. Gated on
           !offline like the Translate control below: a cached copy can read as drifted,
           and there is no button here to warn away from. */}
+      {data?.tabs_waiting && (
+        <p className="mb-6 rounded-card border border-line p-4 text-sm" role="status">
+          The document’s tabs were moved. The chapters here will follow when the work in progress
+          on this novel finishes; refresh then.
+        </p>
+      )}
+      {moved && (
+        <p className="mb-6 rounded-card border border-line p-4 text-sm" role="status">
+          The document’s tabs were rearranged, so {moved.count} chapter{moved.count === 1 ? ' was' : 's were'} moved
+          to match{moved.numbered.length > 0 && <> and {moved.numbered.join(', ')} got {moved.numbered.length === 1 ? 'its number' : 'their numbers'}</>}.
+          Nothing needs translating again.
+        </p>
+      )}
       {!offline && data?.index_drift && (
         <div
           className="mb-6 rounded-card border border-line p-4 text-sm"
@@ -216,13 +231,10 @@ export default function ChaptersPage() {
             Their translations are safe and none of them needs doing again. A chapter is
             filed under its tab’s position, so adding tabs anywhere but the end leaves
             every chapter after them pointing at the wrong text — which is why they read
-            as needing translation. Preview the repair (it changes nothing):
-            <code className="mt-1 block break-all font-mono text-xs opacity-90">
-              python tools/realign_chapter_indices.py --project {pid}
-            </code>
-            Add <code className="font-mono text-xs">--apply</code> to move them, with
-            Night Reader closed. It copies the novel first, and never guesses: each
-            chapter goes to the tab holding the source it was translated from.
+            as needing translation. Night Reader normally moves them along by itself, but
+            here it could not tell for certain where every chapter belongs, so it changed
+            nothing. Put the tabs back in their old order and refresh, or ask for help
+            before translating.
           </div>
         </div>
       )}

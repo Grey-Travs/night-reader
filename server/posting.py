@@ -406,8 +406,8 @@ def plan_run(sid: str, target_id: str | None = None, *, start: int | None = None
     # missed it because the title moved, and the site snapshot missed it too because the
     # site still showed the old name.
     #
-    # The stored hash is the provenance of the English already on disk. realign_chapter_
-    # indices moves a chapter file and its state record together, so a translation keeps
+    # The stored hash is the provenance of the English already on disk. server/realign
+    # moves a chapter file and its state record together, so a translation keeps
     # its digest across a tab insertion that changes its index -- which is precisely
     # where (project_id, index) fails, and why identity is keyed on this instead.
     #

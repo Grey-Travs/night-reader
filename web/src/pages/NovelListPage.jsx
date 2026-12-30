@@ -6,11 +6,14 @@ import SynopsisBox from '../components/SynopsisBox'
 
 // Every novel in one place: its NovelUpdates and meiko pages, how many chapters, its picture.
 
+// An archived document outside any series is a put-away copy: nothing is missing from it.
+const putAway = (n) => n.archived && !n.series
+
 const FILTERS = [
   { id: 'all', label: 'All', keep: () => true },
-  { id: 'nu', label: 'No NovelUpdates link', keep: (n) => !n.nu_url },
-  { id: 'meiko', label: 'Not on meiko', keep: (n) => !n.meiko_url },
-  { id: 'picture', label: 'No picture', keep: (n) => !n.picture },
+  { id: 'nu', label: 'No NovelUpdates link', keep: (n) => !n.nu_url && !putAway(n) },
+  { id: 'meiko', label: 'Not on meiko', keep: (n) => !n.meiko_url && !putAway(n) },
+  { id: 'picture', label: 'No picture', keep: (n) => !n.picture && !putAway(n) },
 ]
 
 function SiteLink({ href, children, missing }) {
@@ -76,7 +79,8 @@ function Novel({ novel, onSaved }) {
         </p>
         <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <SiteLink href={novel.nu_url} missing="No NovelUpdates link">NovelUpdates ↗</SiteLink>
-          <SiteLink href={novel.meiko_url} missing="Not on meiko">meiko ↗</SiteLink>
+          <SiteLink href={novel.meiko_url} missing={putAway(novel) ? 'Old copy, archived' : 'Not on meiko'}>meiko ↗</SiteLink>
+          {novel.picture && <a href={`${api.novelPictureUrl(novel.id, novel.picture)}&download=true`} download className="text-accent-text hover:underline">Cover ↓</a>}
         </p>
         {novel.synopsis && !open && <p className="mt-1 line-clamp-2 text-xs text-hint">{novel.synopsis}</p>}
         {error && <p role="alert" className="mt-1 text-xs text-danger">{error}</p>}
