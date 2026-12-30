@@ -52,6 +52,7 @@ export const api = {
   setupLook: (url) => post('/api/setup/look', { url }),
   setupNovel: (body) => post('/api/setup', body),
   saveMeikoPage: (body) => post('/api/meiko-pages', body),
+  connectMeikoPage: (body) => post('/api/meiko-pages/connect', body),
   setQueueOrder: (pids) => put('/api/queue/order', { pids }),
   batchPlan: (sids) => post('/api/posting/batch/plan', { sids }),
   startBatch: (sids) => post('/api/posting/batch', { sids }),

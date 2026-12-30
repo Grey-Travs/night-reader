@@ -9,7 +9,7 @@ import { api } from '../api'
 
 vi.mock('../api', () => ({
   api: {
-    today: vi.fn(), lookForNewChapters: vi.fn(), takeNewChapters: vi.fn(), saveMeikoPage: vi.fn(),
+    today: vi.fn(), lookForNewChapters: vi.fn(), takeNewChapters: vi.fn(), connectMeikoPage: vi.fn(), saveMeikoPage: vi.fn(),
     setupLook: vi.fn(), setupNovel: vi.fn(), batchPlan: vi.fn(), startBatch: vi.fn(),
   },
 }))
@@ -45,6 +45,19 @@ describe('Today', () => {
     fireEvent.click(save)
     await waitFor(() => expect(api.saveMeikoPage).toHaveBeenCalledWith(
       { sid: 's2', title: 'Beta', synopsis: 'Words.', free_through: 0, coin_price: 55 }))
+  })
+})
+
+describe('A novel already on meiko', () => {
+  it('is offered to connect, not a new page', async () => {
+    api.connectMeikoPage.mockResolvedValue({})
+    api.today.mockResolvedValue({ ...TODAY, unpriced: [{ sid: 's5', name: 'Delta', read: false }],
+      unlinked: [{ sid: null, pid: 'p7', name: 'Pop', done: 3, synopsis: '', page: null, match: { name: 'Pop', url: 'u' } }] })
+    inRouter(<TodayPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect Pop' }))
+    await waitFor(() => expect(api.connectMeikoPage).toHaveBeenCalledWith({ pid: 'p7' }))
+    expect(screen.queryByText('Not on meiko yet')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Delta' }).getAttribute('href')).toBe('/posting?sid=s5')
   })
 })
 

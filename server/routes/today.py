@@ -26,7 +26,7 @@ from translation_bot.pipeline import stripped_chapter
 from translation_bot.state import State
 from translation_bot.translator import RateLimitedError, Translator, TranslatorError
 
-from .. import (activity, completion, errors, new_chapters, posting, projects as pj, remote,
+from .. import (activity, completion, errors, importing, new_chapters, posting, projects as pj, remote,
                 series as series_mod, setup_novel)
 
 from server import app as core
@@ -294,31 +294,72 @@ def archive_posted(sid: str, target_id: str | None = None) -> list[str]:
 
 def _ready_rows() -> list[dict]:
     from .posting import posting_available
+    unpriced = {r["sid"] for r in _unpriced_rows()}
     return [{"sid": r["sid"], "name": r["name"], "ready": r["ready"], "side_ready": r["side_ready"],
              "numbers": posting.number_runs(r["ready_numbers"]), "trusted": r["site"]["trusted"]}
-            for r in posting_available()["series"] if r["ready"] or r["side_ready"]]
+            for r in posting_available()["series"]
+            if (r["ready"] or r["side_ready"]) and r["sid"] not in unpriced]
+
+
+def _unpriced_rows() -> list[dict]:
+    """Novels connected to a page with no price given yet. Until the page has been read and
+    the price set, their chapters are not "ready": most may be up there already."""
+    return [{"sid": s["id"], "name": s.get("name") or "",
+             "read": bool(posting.load_site(s["id"], t["id"]).get("fetched_at"))}
+            for s in series_mod.list_series() if not s.get("archived")
+            for t in (s.get("publish_targets") or [])[:1]
+            if t.get("price_unset") and not t.get("coin_price") and not t.get("free_through")]
+
+
+def _title_key(name: str) -> str:
+    return series_mod.normalize_title(name).translate({0x2019: "'", 0x2018: "'", 0x201C: '"',
+                                                       0x201D: '"'})
+
+
+def _free_pages() -> dict[str, dict]:
+    """The studio's own pages no novel here is connected to, by title. A title two pages
+    share is left out: which one is meant is not for a rule to decide."""
+    doc = importing.load_catalogue()
+    used = importing._linked_series_uids()
+    pages: dict[str, dict | None] = {}
+    for row in doc["series"] if doc["studio_uid"] else []:
+        key = _title_key(row.get("name") or "")
+        pages[key] = None if key in pages else {
+            "name": row["name"],
+            "url": f"https://meiko.studio/page/{doc['studio_uid']}/series/{row['uid']}/"}
+        if row["uid"] in used:
+            pages[key] = None
+    return {k: v for k, v in pages.items() if k and v}
 
 
 def _unlinked_rows() -> list[dict]:
-    """Translated novels no meiko page is connected to, so they can't be posted from here."""
+    """Translated novels no meiko page is connected to, so they can't be posted from here.
+
+    ``match`` is the page of the same title already on meiko, if there is one: that novel
+    needs connecting, not a second page. Put-away novels are listed only when they have one.
+    """
     rows = []
     taken: set[str] = set()
+    pages = _free_pages()
     for s in series_mod.list_series():
         taken.update(series_mod.member_ids(s))
-        if s.get("publish_targets") or s.get("archived"):
+        match = pages.get(_title_key(s.get("name") or ""))
+        if s.get("publish_targets") or (s.get("archived") and not match):
             continue
         done = sum(_translated_count(pid) for pid in series_mod.member_ids(s))
         if done:
             first = pj.get_project(next(iter(series_mod.member_ids(s)), "")) or {}
             rows.append({"sid": s["id"], "pid": None, "name": s.get("name") or "", "done": done,
-                         "synopsis": first.get("synopsis") or "", "page": s.get("new_page")})
+                         "synopsis": first.get("synopsis") or "", "page": s.get("new_page"),
+                         "match": match})
     for p in pj.list_projects():
-        if p["id"] in taken or p.get("archived"):
+        match = pages.get(_title_key(p.get("name") or ""))
+        if p["id"] in taken or (p.get("archived") and not match):
             continue
         done = _translated_count(p["id"])
         if done:
             rows.append({"sid": None, "pid": p["id"], "name": p.get("name") or "", "done": done,
-                         "synopsis": p.get("synopsis") or "", "page": None})
+                         "synopsis": p.get("synopsis") or "", "page": None, "match": match})
     return rows
 
 
@@ -343,6 +384,7 @@ def today() -> dict:
         "ready": _ready_rows(),
         "review": _review_rows(),
         "unlinked": _unlinked_rows(),
+        "unpriced": _unpriced_rows(),
         "new_chapters": _new_chapter_rows(),
         "notes": [{"pid": p["id"], "name": p.get("name") or "", "notes": p["notes"]}
                   for p in pj.list_projects() if (p.get("notes") or "").strip()],
@@ -574,22 +616,55 @@ class MeikoPage(BaseModel):
     coin_price: int = Field(ge=0)
 
 
+def _series_of(sid: str | None, pid: str | None, name: str) -> dict:
+    """The series posting works on, made for a novel that is still on its own."""
+    if not sid:
+        core.require_project(pid or "")
+        series = series_mod.series_for_project(pid)
+        if series is None:
+            from . import series as series_routes
+            sid = series_routes.create_series_route(series_routes.CreateSeries(
+                name=name, project_ids=[pid]))["id"]
+        else:
+            sid = series["id"]
+    return core.require_series(sid)
+
+
+class ConnectPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sid: str | None = None
+    pid: str | None = None
+
+
+@router.post("/api/meiko-pages/connect")
+async def connect_known_page(body: ConnectPage) -> dict:
+    """Connect a novel to the page of the same title already on meiko.
+
+    The page is looked up again here rather than taken from the browser. No price is
+    guessed: runs with paid chapters are refused until somebody sets one.
+    """
+    row = next((r for r in await run_in_threadpool(_unlinked_rows)
+                if (body.sid and r["sid"] == body.sid) or (body.pid and r["pid"] == body.pid)), None)
+    if row is None or not row["match"]:
+        raise HTTPException(409, "No page with this title is waiting on meiko.")
+    series = _series_of(row["sid"], row["pid"], row["match"]["name"])
+    series["publish_targets"] = [{"id": "t1", "site": "meiko", "series_url": row["match"]["url"],
+                                  "free_through": 0, "coin_price": 0, "price_unset": True}]
+    series.pop("new_page", None)
+    series_mod.write_series(series)
+    # Posting needs the chapters numbered; this keeps a numbering already settled.
+    from . import series as series_routes
+    await series_routes.series_mapping(series["id"])
+    return {"sid": series["id"], "series_url": row["match"]["url"]}
+
+
 @router.post("/api/meiko-pages")
 def save_meiko_page(body: MeikoPage) -> dict:
     title = body.title.strip()
     if not title:
         raise HTTPException(400, "The page needs a title.")
-    sid = body.sid
-    if not sid:
-        core.require_project(body.pid or "")
-        series = series_mod.series_for_project(body.pid)
-        if series is None:
-            from . import series as series_routes
-            sid = series_routes.create_series_route(series_routes.CreateSeries(
-                name=title, project_ids=[body.pid]))["id"]
-        else:
-            sid = series["id"]
-    series = core.require_series(sid)
+    series = _series_of(body.sid, body.pid, title)
+    sid = series["id"]
     if any(t.get("series_url") for t in series.get("publish_targets") or []):
         raise HTTPException(409, "This novel already has a page on meiko.")
     series["new_page"] = {"title": title, "synopsis": body.synopsis.strip(),

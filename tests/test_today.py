@@ -357,6 +357,34 @@ def test_a_new_page_needs_its_price_and_links_to_the_real_one(client):
     assert client.get("/api/meiko-pages").json()["pages"] == []
 
 
+def test_a_novel_already_on_meiko_is_connected_not_made_again(client):
+    from server import importing
+    alone, new, away, twice = (novel(n, 3, 3) for n in ("Pop Star!", "Brand New", "Put Away", "Same"))
+    pj.update_project(away, archived=True)
+    known = client.post("/api/series", json={"name": "The Cat\u2019s Way", "project_ids": [novel("The Cat's Way", 2, 2)]}).json()["id"]
+    linked(client, "Taken", [novel("Taken", 1, 1)], page="u9")
+    importing.write_catalogue([{"uid": f"u{i}", "name": n} for i, n in enumerate(
+        ["Pop star!", "The Cat's Way", "Put Away", "Same", "Same"])] + [{"uid": "u9", "name": "Taken"}], studio_uid="x")
+    rows = {r["sid"] or r["pid"]: r["match"] for r in client.get("/api/today").json()["unlinked"]}
+    assert rows == {alone: {"name": "Pop star!", "url": "https://meiko.studio/page/x/series/u0/"},
+                    known: {"name": "The Cat's Way", "url": "https://meiko.studio/page/x/series/u1/"},
+                    away: {"name": "Put Away", "url": "https://meiko.studio/page/x/series/u2/"},
+                    new: None, twice: None}
+    assert client.post("/api/meiko-pages/connect", json={"pid": new}).status_code == 409
+    sid = client.post("/api/meiko-pages/connect", json={"pid": alone}).json()["sid"]
+    assert client.post("/api/meiko-pages/connect", json={"pid": alone}).status_code == 409
+    today = client.get("/api/today").json()
+    assert alone not in [r["pid"] for r in today["unlinked"]]
+    # Connected, but not offered as ready, and a run is refused, until it has a price.
+    assert today["unpriced"] == [{"sid": sid, "name": "Pop star!", "read": False}]
+    assert sid not in [r["sid"] for r in today["ready"]]
+    assert "coin price" in str(client.post("/api/posting/run", json={"sid": sid}).json()["detail"])
+    target = series_mod.get_series(sid)["publish_targets"][0]
+    client.post(f"/api/series/{sid}", json={"publish_targets": [{**target, "coin_price": 75}]})
+    today = client.get("/api/today").json()
+    assert today["unpriced"] == [] and sid in [r["sid"] for r in today["ready"]]
+
+
 def test_the_character_sheet_uses_the_settled_spelling(client):
     pid = novel("Cast", 1, 1)
     d = pj.PROJECTS_DIR / pid

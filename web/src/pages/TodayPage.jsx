@@ -53,7 +53,9 @@ export default function TodayPage() {
 
   if (!data) return <div className="page page-narrow">{error ? <p role="alert" className="text-sm text-danger">{error}</p> : <SkeletonRows rows={5} />}</div>
 
-  const { ready, review, unlinked, new_chapters: fresh, notes, activity } = data
+  const { ready, review, unpriced = [], new_chapters: fresh, notes, activity } = data
+  const known = data.unlinked.filter((u) => u.match)
+  const unlinked = data.unlinked.filter((u) => !u.match)
   const total = ready.reduce((n, r) => n + r.ready + r.side_ready, 0)
   const jobs = activity?.jobs || []
   const { look } = fresh
@@ -119,6 +121,30 @@ export default function TodayPage() {
           <List>{review.map((r) => <Row key={r.pid} to={`/novel/${r.pid}`} name={r.name}>ch {r.chapters.slice(0, 12).join(', ')}{r.chapters.length > 12 ? '…' : ''}</Row>)}</List>
         )}
       </Section>
+
+      {known.length > 0 && (
+        <Section title="On meiko, not connected" count={known.length}>
+          <p className="mt-1 text-xs text-hint">Your meiko list has a novel with the same title. Connecting changes nothing on meiko.</p>
+          <List>
+            {known.map((u) => (
+              <li key={u.sid || u.pid} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <Link to={u.sid ? `/series/${u.sid}` : `/novel/${u.pid}`} className="font-medium hover:underline">{u.name}</Link>
+                <span className="flex items-center gap-2 text-xs text-muted">{plural(u.done, 'chapter')} done
+                  <button className="btn btn-ghost px-3 py-1 text-xs" disabled={!!busy} aria-label={`Connect ${u.name}`}
+                    onClick={() => run(`c${u.sid || u.pid}`, () => api.connectMeikoPage(u.sid ? { sid: u.sid } : { pid: u.pid }))}>Connect</button>
+                </span>
+              </li>
+            ))}
+          </List>
+        </Section>
+      )}
+
+      {unpriced.length > 0 && (
+        <Section title="Needs its price" count={unpriced.length}>
+          <p className="mt-1 text-xs text-hint">First open meiko.studio and press Read every novel in the Night Reader panel. Then set the free chapters and coins on Posting.</p>
+          <List>{unpriced.map((u) => <Row key={u.sid} to={`/posting?sid=${u.sid}`} name={u.name}>{u.read ? 'read, set the price' : 'not read yet'}</Row>)}</List>
+        </Section>
+      )}
 
       {unlinked.length > 0 && (
         <Section title="Not on meiko yet" count={unlinked.length}>
