@@ -95,6 +95,32 @@ export default function SettingsPage() {
 
             <label className="flex items-start gap-3">
               <input
+                type="checkbox" className="mt-1" checked={s.story_memory !== false}
+                onChange={(e) => save({ story_memory: e.target.checked })}
+              />
+              <span>
+                <span className="text-sm font-medium">Remember the story from chapter to chapter</span>
+                <span className="mt-0.5 block text-xs text-hint">
+                  Each chapter is translated knowing what came before and who is who, so names, pronouns and voices stay the same. Adds one small Claude call per chapter.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox" className="mt-1" checked={s.polish !== false}
+                onChange={(e) => save({ polish: e.target.checked })}
+              />
+              <span>
+                <span className="text-sm font-medium">Smooth stiff lines</span>
+                <span className="mt-0.5 block text-xs text-hint">
+                  Claude rereads each chapter beside the Korean and rewrites only the lines that sound stiff, keeping their meaning. Adds one Claude call per chapter.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-3">
+              <input
                 type="checkbox" className="mt-1" checked={s.meaning_check !== false}
                 onChange={(e) => save({ meaning_check: e.target.checked })}
               />

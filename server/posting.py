@@ -1554,6 +1554,19 @@ def next_page(token: str) -> str | None:
     return None
 
 
+def batch_summary(sid: str, target_id: str | None) -> tuple[str, str] | None:
+    """What a batch did, once its last novel is done. None before that, or for a single run."""
+    _series, target = _resolve_target(sid, target_id)
+    batch = (load_run(sid, target["id"]) or {}).get("batch")
+    runs = _batch_runs(batch) if batch else []
+    if not runs or any(r.get("state") != "done" for r in runs):
+        return None
+    counts = [(r.get("series_name") or "A novel", len((r.get("progress") or {}).get("posted") or []))
+              for r in runs]
+    return (f"Posted {sum(n for _, n in counts)} chapters in {len(counts)} novels",
+            "\n".join(f"{name}: {n}" for name, n in counts))
+
+
 def _call_off_batch(run: dict) -> int:
     """Cancel what a stopped run's batch still had waiting. Returns how many."""
     if not run.get("batch"):
@@ -1678,9 +1691,10 @@ def record_progress(sid: str, target_id: str, token: str,
             run["state"] = "done"
             run["finished_at"] = run["heartbeat_at"]
             done = len(progress.get("posted") or [])
-            remote.notify(
-                f"Posting finished: {run.get('series_name') or 'a series'}",
-                f"{done} chapter{'' if done == 1 else 's'} posted.")
+            if not run.get("batch"):  # several novels get one notice at the end
+                remote.notify(
+                    f"Posting finished: {run.get('series_name') or 'a series'}",
+                    f"{done} chapter{'' if done == 1 else 's'} posted.")
         progress["current"] = None
 
     _write_json(run_path(sid, target_id), run)

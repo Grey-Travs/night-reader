@@ -74,10 +74,19 @@ export default function ActivityPage() {
       )}
 
       <div className="space-y-3">
-        {jobs.map((j) => <JobCard key={j.pid} job={j} busy={busy} run={run} />)}
+        {jobs.map((j, i) => (
+          <JobCard key={j.pid} job={j} busy={busy} run={run}
+            onFirst={i === 0 ? null : () => run('order', () => api.setQueueOrder([j.pid]))}
+            onUp={i < 2 ? null : () => {
+              const order = jobs.map((x) => x.pid)
+              order.splice(i - 1, 2, order[i], order[i - 1])
+              run('order', () => api.setQueueOrder(order))
+            }} />
+        ))}
       </div>
 
       {act?.failed?.length > 0 && <FailedCard failed={act.failed} busy={busy} run={run} />}
+      {act && <HelpersCard settings={act.settings} busy={busy} save={saveSettings} />}
       {act && <MemoryCard act={act} busy={busy} save={saveSettings} />}
       {act && <NoticesCard settings={act.settings} busy={busy} save={saveSettings}
         test={() => run('popup', () => api.testPopup())} />}
@@ -85,7 +94,7 @@ export default function ActivityPage() {
   )
 }
 
-function JobCard({ job, busy, run }) {
+function JobCard({ job, busy, run, onFirst, onUp }) {
   const navigate = useNavigate()
   // Waiting its turn is not something Continue can end.
   const held = job.paused || (job.hold && job.hold.reason !== 'turn')
@@ -103,6 +112,8 @@ function JobCard({ job, busy, run }) {
         <button onClick={() => navigate(`/novel/${job.pid}/activity`)} className="truncate text-left font-medium hover:text-accent-text hover:underline">{job.name}</button>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs text-muted">{job.in_queue} in queue</span>
+          {onUp && <button className="btn btn-ghost px-2 py-1 text-xs" disabled={busy === 'order'} aria-label={`Move ${job.name} up`} onClick={onUp}>↑</button>}
+          {onFirst && <button className="btn btn-ghost px-2 py-1 text-xs" disabled={busy === 'order'} title="Chapters already running finish first. Earlier parts of the same series come along." onClick={onFirst}>Do this first</button>}
           {held ? (
             <button className="btn btn-ghost px-2 py-1 text-xs" disabled={busy === `pause:${job.pid}`}
               onClick={() => run(`pause:${job.pid}`, () => api.continueQueue(job.pid))}>Continue</button>
@@ -254,6 +265,41 @@ function MemoryCard({ act, busy, save }) {
       <p className="mt-1 text-xs text-hint">
         {holding ? 'Holding now. ' : ''}A chapter already running finishes first. Each chapter starts a Claude process of its own, which is the part of the load this can take off.
       </p>
+    </section>
+  )
+}
+
+const NEW_CHAPTERS = [
+  ['auto', 'Translate them'],
+  ['ask', 'Only tell me'],
+  ['off', "Don't look"],
+]
+
+// What Night Reader does without being asked.
+function HelpersCard({ settings = {}, busy, save }) {
+  const off = busy === 'settings'
+  return (
+    <section className="card mt-6 p-4" aria-label="By itself">
+      <h2 className="font-medium">By itself</h2>
+      <div className="mt-2 space-y-2 text-sm">
+        <label className="flex flex-wrap items-center gap-2">
+          When a Google Doc gets new chapters
+          <select className="input px-2 py-0.5 text-sm" disabled={off} value={settings.new_chapters || 'auto'} onChange={(e) => save({ new_chapters: e.target.value })}>
+            {NEW_CHAPTERS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={!!settings.auto_archive} disabled={off} onChange={(e) => save({ auto_archive: e.target.checked })} />
+          Move a part to the archive once all of it is posted
+        </label>
+        <label className="flex flex-wrap items-center gap-2">
+          <input type="checkbox" checked={!!settings.morning_summary} disabled={off} onChange={(e) => save({ morning_summary: e.target.checked })} />
+          Send a morning summary at
+          <select className="input px-2 py-0.5 text-sm" aria-label="Morning summary hour" disabled={off} value={settings.morning_hour ?? 8} onChange={(e) => save({ morning_hour: Number(e.target.value) })}>
+            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{`${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`}</option>)}
+          </select>
+        </label>
+      </div>
     </section>
   )
 }

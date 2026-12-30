@@ -11,6 +11,7 @@ import CommandPalette from './CommandPalette'
 // nothing is buried in per-screen header buttons anymore.
 const NAV = [
   { to: '/', end: true, icon: '📚', label: 'Library' },
+  { to: '/today', icon: '☀️', label: 'Today' },
   { to: '/series', icon: '📖', label: 'Series' },
   { to: '/posting', icon: '📤', label: 'Posting' },
   { to: '/import', icon: '📥', label: 'Import' },

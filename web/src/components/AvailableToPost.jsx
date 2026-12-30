@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { ago } from '../posting'
 import { chapterRuns } from './NewChaptersNote'
+import PostSeveral from './PostSeveral'
 
 // The top of the Posting page: every novel with a publishing link, and which of them
 // have translated chapters waiting, busiest first. Picking one loads its plan below.
@@ -30,7 +31,10 @@ function holeBefore(row) {
   return first - 1 === top + 1 ? `ch ${top + 1}` : `ch ${top + 1}–${first - 1}`
 }
 
-export default function AvailableToPost({ currentSid, onPick, reloadKey = 0 }) {
+// Side stories have no chapter number, so the server counts them apart.
+const waiting = (r) => r.ready + (r.side_ready || 0)
+
+export default function AvailableToPost({ currentSid, onPick, onBatch, reloadKey = 0 }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
@@ -49,11 +53,11 @@ export default function AvailableToPost({ currentSid, onPick, reloadKey = 0 }) {
 
   const rows = data.series || []
   const read = rows.filter((r) => r.site.fetched_at && r.site.trusted)
-  const ready = read.filter((r) => r.ready > 0)
-  const upToDate = read.filter((r) => r.ready === 0)
+  const ready = read.filter((r) => waiting(r) > 0)
+  const upToDate = read.filter((r) => waiting(r) === 0)
   const notRead = rows.filter((r) => !r.site.fetched_at)
   const unusable = rows.filter((r) => r.site.fetched_at && !r.site.trusted)
-  const total = ready.reduce((n, r) => n + r.ready, 0)
+  const total = ready.reduce((n, r) => n + waiting(r), 0)
 
   return (
     <section className="mb-6" aria-labelledby="available-heading">
@@ -80,7 +84,8 @@ export default function AvailableToPost({ currentSid, onPick, reloadKey = 0 }) {
                 >
                   <span className="min-w-0 flex-1 font-medium">{r.name}</span>
                   <span className="shrink-0 tabular-nums">
-                    <strong>{r.ready}</strong> ready · ch {chapterRuns(r.ready_numbers)}
+                    <strong>{waiting(r)}</strong> ready{r.ready > 0 && <> · ch {chapterRuns(r.ready_numbers)}</>}
+                    {r.side_ready > 0 && <> · {plural(r.side_ready, 'side chapter')}</>}
                   </span>
                   <span className="basis-full text-xs">
                     <Reading site={r.site} />
@@ -94,6 +99,8 @@ export default function AvailableToPost({ currentSid, onPick, reloadKey = 0 }) {
           })}
         </ul>
       )}
+
+      <div className="mt-3"><PostSeveral rows={ready} onStarted={onBatch} /></div>
 
       <div className="mt-2 space-y-1 text-xs text-hint">
         {notRead.length > 0 && (

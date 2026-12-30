@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import { api } from '../api'
+import CastSheet from '../components/CastSheet'
 import Hint from '../components/Hint'
 import { useConfirm } from '../confirm'
 import { FORMAT_LABELS, MAX_UNTYPED, parseBulk, parseGlossaryFile } from '../glossary-parse'
@@ -310,6 +311,8 @@ export default function GlossaryPage() {
           </div>
         </div>
       )}
+
+      <CastSheet pid={pid} />
 
       <div className="mb-6">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

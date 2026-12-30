@@ -227,6 +227,19 @@ def test_a_batch_goes_page_by_page_and_one_failure_calls_off_the_rest(client, mo
     assert posting.next_page("tab1") is None
 
 
+def test_a_batch_that_goes_well_ends_with_one_summary(client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(remote, "notify", lambda *a, **k: sent.append(a))
+    sids = [linked(client, n, [novel(n, 1, 1)], page=n) for n in ("Dd", "Ee")]
+    posting.request_batch(sids)
+    for sid, name in zip(sids, ("Dd", "Ee")):
+        posting.claim_run(f"https://meiko.studio/page/x/series/{name}/", "t")
+        for event in ({"kind": "posted", "title": "Chapter 1"}, {"kind": "finished"}):
+            assert client.post("/api/posting/progress", json={
+                "sid": sid, "target_id": "t1", "token": "t", "event": event}).status_code == 200
+    assert sent == [("Posted 2 chapters in 2 novels", "Dd: 1\nEe: 1")]
+
+
 def test_a_batch_with_one_bad_novel_starts_nothing(client):
     good, bad = linked(client, "Good", [novel("Good", 1, 1)], "g"), linked(client, "Bad", [novel("Bad", 1, 0)], "b")
     assert client.post("/api/posting/batch", json={"sids": [good, bad]}).status_code == 400

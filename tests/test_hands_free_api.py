@@ -89,7 +89,7 @@ class Claude:
                 "error": None, "status": P.STATUS_OK if sure else P.STATUS_NEEDS_CHECK,
                 "ocr": {"at": now, "attempts": 1}, "_usage": {}, "_cost": 0.0}
 
-    def chapter(self, kind, ch, total, translator, glossary, cfg, state, hooks):
+    def chapter(self, kind, ch, total, translator, glossary, cfg, state, hooks, previous=None):
         with self.lock:
             self.translated.append(ch.index)
         state.update(ch.index, status=state_mod.STATUS_VALIDATED, title=ch.title,

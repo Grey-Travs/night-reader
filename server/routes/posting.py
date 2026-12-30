@@ -452,6 +452,9 @@ def posting_progress(body: ProgressReport) -> dict:
     if (body.event or {}).get("kind") == "finished" and out["run"].get("state") == "done":
         from .today import archive_posted
         archive_posted(body.sid, body.target_id)
+        summary = posting.batch_summary(body.sid, body.target_id)
+        if summary:
+            remote.notify(*summary)
     return out
 
 

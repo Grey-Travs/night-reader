@@ -20,6 +20,8 @@ import { isReady } from './ready'
 // UI and the whole markdown stack — none of which a phone can even reach — just to draw
 // three numbers, over a tailnet link on mobile data.
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
+const TodayPage = lazy(() => import('./pages/TodayPage'))
+const NewNovelPage = lazy(() => import('./pages/NewNovelPage'))
 const SeriesPage = lazy(() => import('./pages/SeriesPage'))
 const SeriesDetailPage = lazy(() => import('./pages/SeriesDetailPage'))
 const PostingPage = lazy(() => import('./pages/PostingPage'))
@@ -114,6 +116,8 @@ export default function App() {
           </Route>
           <Route element={<AppShell status={status} setStatus={setStatus} onSetup={() => setForceSetup(true)} />}>
             <Route index element={<LibraryPage />} />
+            <Route path="today" element={<TodayPage />} />
+            <Route path="new" element={<NewNovelPage />} />
             <Route path="series" element={<SeriesPage />} />
             <Route path="series/:sid" element={<SeriesDetailPage />} />
             <Route path="posting" element={<PostingPage />} />

@@ -75,7 +75,8 @@ export default function PostingPage() {
         </div>
       ) : (
         <>
-          <AvailableToPost currentSid={c.sid} onPick={c.setSid} reloadKey={c.plan} />
+          <AvailableToPost currentSid={c.sid} onPick={c.setSid} reloadKey={c.plan}
+            onBatch={(sid, n) => { c.setSid(sid); toast(`Queued ${n} chapters`) }} />
 
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <select
@@ -156,6 +157,8 @@ export default function PostingPage() {
                       {problem} ({n})
                     </span>
                   ))}
+                  . To change prices there, open this novel on meiko.studio and press{' '}
+                  <strong>Fix prices</strong> in the Night Reader panel. It lists them first.
                 </p>
               )}
 

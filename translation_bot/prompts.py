@@ -53,7 +53,7 @@ You are an expert literary translator who adapts web novels into dynamic, natura
 
 **Names & honorifics:**
 - Use the glossary's spellings and choices exactly; be fully consistent with established names and terms.
-- Keep relational honorifics like -hyung (and similar) attached to names. Localize or drop the address particles -ssi, -ya, -ah, and -nim into natural English rather than romanizing them.
+- Keep relational honorifics like -hyung (and similar) attached to names. Localize or drop the address particles -ssi, -ya, -ah, and -nim into natural English rather than romanizing them. Spell the ones you keep the usual way: sunbae, hoobae, hyung, noona, oppa, unnie.
 {honorific_note_line}\
 **Character gender & pronouns:**
 - Korean routinely omits subjects and pronouns; you must supply them in English. Never re-guess a character's gender sentence-by-sentence.

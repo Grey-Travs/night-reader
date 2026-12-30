@@ -46,6 +46,17 @@ export const api = {
   updateAutoBackup: (body) => post('/api/auto-backup', body),
   runAutoBackup: () => post('/api/auto-backup/run'),
 
+  today: () => get('/api/today'),
+  lookForNewChapters: () => post('/api/new-chapters/look'),
+  takeNewChapters: (pid) => post(`/api/new-chapters/${pid}/take`),
+  setupLook: (url) => post('/api/setup/look', { url }),
+  setupNovel: (body) => post('/api/setup', body),
+  saveMeikoPage: (body) => post('/api/meiko-pages', body),
+  setQueueOrder: (pids) => put('/api/queue/order', { pids }),
+  batchPlan: (sids) => post('/api/posting/batch/plan', { sids }),
+  startBatch: (sids) => post('/api/posting/batch', { sids }),
+  cast: (pid) => get(`/api/projects/${pid}/cast`),
+
   listProjects: () => get('/api/projects'),
   createProject: (url, name) => post('/api/projects', { url, name }),
   createTextProject: (body) => post('/api/projects/text', body),

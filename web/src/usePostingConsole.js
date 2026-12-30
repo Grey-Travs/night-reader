@@ -52,7 +52,10 @@ export function usePostingConsole() {
       .then((d) => {
         const withTargets = onlyLinked(d.series)
         setSeries(withTargets)
-        if (withTargets.length) setSid(withTargets[0].id)
+        // A notice or the Today page names the novel in the address.
+        const asked = new URLSearchParams(window.location.search).get('sid')
+        const first = withTargets.find((s) => s.id === asked) || withTargets[0]
+        if (first) setSid(first.id)
       })
       .catch(setError)
   }, [])

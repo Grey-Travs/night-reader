@@ -262,7 +262,7 @@ export default function LibraryPage() {
 
         {tab === 'gdoc' ? (
           <>
-            <p className="text-sm text-muted">Paste the Google Docs link (one chapter per tab). We'll read it and name the project from the doc's title.</p>
+            <p className="text-sm text-muted">Paste the Google Docs link (one chapter per tab). We'll read it and name the project from the doc's title. <Link to="/new" className="text-accent-text hover:underline">Have a synopsis? Set everything up at once →</Link></p>
             <form onSubmit={addNovel} className="mt-4 flex flex-col gap-2 sm:flex-row">
               <input type="text" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://docs.google.com/document/d/…" className="input flex-1" />
               <button type="submit" disabled={busy} className="btn btn-primary px-5 py-2">{busy ? 'Reading…' : 'Add novel'}</button>

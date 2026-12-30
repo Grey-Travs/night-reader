@@ -212,7 +212,7 @@ def test_a_notice_pops_up_in_the_chosen_style(monkeypatch, tmp_path):
     monkeypatch.setenv("NR_ACTIVITY_SETTINGS", str(tmp_path / "activity.json"))
     icon, *_ = _tray()
     boxed, cornered = [], []
-    icon._popups = type("P", (), {"add": lambda self, t, b: boxed.append(t)})()
+    icon._popups = type("P", (), {"add": lambda self, t, b, link="": boxed.append(t)})()
     icon._icon = type("I", (), {"notify": lambda self, b, t: cornered.append(t)})()
 
     icon.toast("Chapter 3 failed", "why")

@@ -32,6 +32,11 @@ chapter by chapter and saves clean output.
   fidelity is the top priority (no omissions, no padding).
 - **Name/term consistency.** A per-novel glossary locks character names and terms so
   spellings never drift across chapters. New names are queued for your approval.
+- **Remembers the story.** Each chapter is translated knowing the ones before it: what has
+  happened, who is who and how they talk. Stiff lines are then smoothed with the Korean
+  alongside. Both can be turned off in Settings.
+- **Looks for new chapters.** Google Docs are checked every few hours; chapters added to a
+  novel you have started are numbered and translated by themselves, or only pointed out.
 - **Automatic quality checks.** Every chapter is validated (length, structure,
   dialogue, formatting). Suspect output is flagged "needs review," never silently
   accepted.
@@ -106,6 +111,8 @@ cd web && npm install && cd ..
 ## Using the app
 
 1. **Add a novel** — paste its Google Docs link. The app reads it and lists the chapters.
+   *Add a new novel* also takes the synopsis, and sets up the series, numbering, glossary
+   and characters from it. The **Today** page lists everything there is to do.
 2. **Translate** — click *Translate all remaining*, or translate single chapters.
    Watch progress live as each chapter completes.
 3. **Review the glossary** — approve, edit, or reject newly found names so they stay

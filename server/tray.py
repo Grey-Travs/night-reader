@@ -388,8 +388,7 @@ class Tray:
         except Exception:  # noqa: BLE001
             style = "box"
         try:
-            # A notice that leads somewhere is always the box: the corner one can't be pressed.
-            if style == "box" or link:
+            if style == "box":
                 self._popups.add(title, body, link)
             elif self._icon is not None:
                 # Windows takes this and says nothing when Focus Assist then hides it.

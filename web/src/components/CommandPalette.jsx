@@ -7,6 +7,8 @@ import { api } from '../api'
 // not reach Scans or Upkeep at all.
 const STATIC = [
   { label: 'Library', sub: 'All your novels', to: '/' },
+  { label: 'Today', sub: 'What there is to do', to: '/today' },
+  { label: 'Add a new novel', sub: 'From a link and a synopsis', to: '/new' },
   { label: 'Series', sub: 'Novels split across several documents', to: '/series' },
   { label: 'Posting', sub: 'What a publishing run would do', to: '/posting' },
   { label: 'Import', sub: 'Novels published but not in your library', to: '/import' },

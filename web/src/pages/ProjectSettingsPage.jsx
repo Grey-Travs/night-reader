@@ -24,6 +24,7 @@ export default function ProjectSettingsPage() {
     style_note: project?.style_note || '',
     instructions: project?.instructions || '',
     honorific_note: project?.honorific_note || '',
+    notes: project?.notes || '',
   })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -34,6 +35,7 @@ export default function ProjectSettingsPage() {
     api.getProject(pid).then((p) => setForm({
       name: p.name || '', style_note: p.style_note || '',
       instructions: p.instructions || '', honorific_note: p.honorific_note || '',
+      notes: p.notes || '',
     })).catch(() => {})
   }, [pid])
 
@@ -72,6 +74,10 @@ export default function ProjectSettingsPage() {
 
         <Field label="Honorifics" hint="How to handle Korean honorifics and address particles.">
           <textarea value={form.honorific_note} onChange={(e) => set('honorific_note', e.target.value)} rows={2} className="input w-full" />
+        </Field>
+
+        <Field label="Your notes" hint="Only for you. Shown on the Today page, never given to the translator.">
+          <textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} rows={3} className="input w-full" />
         </Field>
 
         <div className="flex justify-end gap-2 border-t border-line pt-4">
