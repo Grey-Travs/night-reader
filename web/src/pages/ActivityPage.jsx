@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from '../api'
-import { clockTime, duration, jobDoing, todayLine, useActivity } from '../activity'
+import { clockTime, duration, jobDoing, postingDoing, todayLine, useActivity } from '../activity'
 import { isPageTask } from '../tasks'
+import { ProgressBar } from '../components/ui'
 
 // Global activity: every novel with work queued, live, plus what goes with it: chapters
 // that failed (with Retry), free memory and the hold for it, and which notices to send.
@@ -46,6 +47,7 @@ export default function ActivityPage() {
   })
 
   const jobs = act?.jobs || []
+  const posting = act?.posting || []
   const allChapters = jobs.every((j) => !isPageTask(j.kind))
   const noun = allChapters ? 'chapter' : 'item'
   const today = todayLine(act)
@@ -56,7 +58,7 @@ export default function ActivityPage() {
         <h1 className="font-reading text-2xl font-medium">Activity</h1>
         <p className="text-sm text-hint">
           {act == null ? 'Loading…'
-            : jobs.length === 0 ? 'Nothing running right now.'
+            : jobs.length === 0 ? (posting.length ? 'Nothing is translating.' : 'Nothing running right now.')
             : `${act.queued} ${noun}${act.queued === 1 ? '' : 's'} across ${jobs.length} novel${jobs.length === 1 ? '' : 's'}`
               + (act.eta ? ` · done around ${clockTime(act.eta)}` : '')}
         </p>
@@ -66,7 +68,9 @@ export default function ActivityPage() {
 
       {act?.left_over?.length > 0 && <LeftOverCard novels={act.left_over} busy={busy} run={run} />}
 
-      {act != null && jobs.length === 0 && (
+      {posting.length > 0 && <PostingCard rows={posting} />}
+
+      {act != null && jobs.length === 0 && posting.length === 0 && (
         <div className="rounded-card border border-dashed border-line-strong p-10 text-center text-muted">
           Nothing is running. Open a novel and translate some chapters, or repair a flagged one — progress appears here and on the novel's Activity tab.
           <div className="mt-4"><Link to="/" className="btn btn-primary px-4 py-2">Go to library</Link></div>
@@ -91,6 +95,33 @@ export default function ActivityPage() {
       {act && <NoticesCard settings={act.settings} busy={busy} save={saveSettings}
         test={() => run('popup', () => api.testPopup())} />}
     </div>
+  )
+}
+
+// Chapters going up on meiko. Chrome does the work; stopping one is on the Posting page.
+function PostingCard({ rows }) {
+  const left = rows.filter((r) => r.state === 'running' || r.state === 'queued')
+  const eta = left[left.length - 1]?.eta
+  const chapters = left.reduce((n, r) => n + r.total - r.posted, 0)
+  return (
+    <section className="card mb-3 p-4" aria-label="Posting to meiko">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-medium">Posting to meiko</h2>
+        {left.length > 0 && <span className="text-xs text-muted">{chapters} chapter{chapters === 1 ? '' : 's'} left{eta ? ` · done around ${clockTime(eta)}` : ''}</span>}
+      </div>
+      <ul className="mt-2 space-y-3">
+        {rows.map((r) => (
+          <li key={r.sid} className="text-sm">
+            <div className="flex items-baseline justify-between gap-3">
+              <Link to={`/posting?sid=${r.sid}`} className="truncate font-medium hover:text-accent-text hover:underline">{r.name}</Link>
+              <span className="shrink-0 text-xs text-muted">{r.posted} of {r.total}</span>
+            </div>
+            <p className={`text-xs ${r.state === 'failed' || r.state === 'stalled' ? 'text-danger' : 'text-muted'}`}>{postingDoing(r)}</p>
+            {r.state !== 'queued' && <div className="mt-1"><ProgressBar value={r.posted} total={r.total} /></div>}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

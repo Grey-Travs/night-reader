@@ -20,7 +20,7 @@ def test_lists_each_novel_once_with_its_counts_and_meiko_page(client):  # noqa: 
     posting.write_site(sid, "t1", ["Chapter 1", "Chapter 2", "Alpha"])
     got = rows(client)
     assert set(got) == {"Alpha", "Beta"}
-    assert (got["Alpha"]["translated"], got["Alpha"]["chapters"], got["Alpha"]["on_meiko"]) == (4, 5, 2)
+    assert (got["Alpha"]["chapters"], got["Alpha"]["on_meiko"]) == (5, 2)
     assert got["Alpha"]["meiko_url"] == "https://meiko.studio/page/x/series/y/"
     assert (got["Beta"]["id"], got["Beta"]["meiko_url"]) == (alone, "")
 
@@ -71,4 +71,6 @@ def test_a_synopsis_is_written_from_the_first_chapters_and_not_saved(client, mon
     assert rows(client)["Beta"]["synopsis"] == ""
     client.post(f"/api/novels/{pid}/synopsis", json={"text": "한국어"})
     assert (asked["synopsis"], asked["opening"]) == ("한국어", "")
-    assert client.post(f"/api/novels/{novel('Gamma', 2, 0)}/synopsis", json={}).status_code == 409
+    client.post(f"/api/novels/{novel('Gamma', 2, 0)}/synopsis", json={})
+    assert "그는 천천히" in asked["opening"]
+    assert client.post(f"/api/novels/{novel('Empty', 0, 0)}/synopsis", json={}).status_code == 409

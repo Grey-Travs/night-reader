@@ -38,11 +38,34 @@ export function jobDoing(job) {
   return `${label} ${noun} ${job.current}`
 }
 
+/** What one novel's posting run is doing. */
+export function postingDoing(row) {
+  if (row.state === 'queued') return 'Waiting for a meiko tab in Chrome'
+  if (row.state === 'stalled') return 'Gone quiet: is the meiko tab still open?'
+  if (row.state === 'failed') return `Stopped${row.error ? `: ${row.error}` : ''}`
+  return row.current ? `Posting ${row.current}` : 'Posting'
+}
+
+/** The sidebar's lines while chapters are going up on the site, or null. */
+function postingLine(act) {
+  const rows = (act?.posting || []).filter((r) => r.state === 'running' || r.state === 'queued')
+  if (!rows.length) return null
+  const row = rows[0]
+  const parts = [`${row.posted} of ${row.total}`]
+  if (rows.length > 1) parts.push(plural(rows.length - 1, 'more novel'))
+  const { eta } = rows[rows.length - 1]
+  if (eta) parts.push(`done ~${clockTime(eta)}`)
+  if (act.queued) parts.push(`${act.queued} translating`)
+  return { headline: `${postingDoing(row)} · ${row.name}`, detail: parts.join(' · '), job: { waiting: row.state === 'queued' } }
+}
+
 /**
  * The sidebar's two lines: `headline` names the work, `detail` says how much is left and
  * when it should be done. null when nothing is running.
  */
 export function statusLine(act) {
+  const posting = postingLine(act)
+  if (posting) return posting
   const jobs = act?.jobs || []
   if (!jobs.length) return null
   const job = jobs.find((j) => j.current != null && !j.waiting && !j.hold) || jobs[0]

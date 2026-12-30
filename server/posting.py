@@ -1567,6 +1567,58 @@ def batch_summary(sid: str, target_id: str | None) -> tuple[str, str] | None:
             "\n".join(f"{name}: {n}" for name, n in counts))
 
 
+# How long a stopped run stays in the Activity figures. The Posting page keeps it for good.
+SHOW_FAILED_SECONDS = 3600
+SHOW_STALLED_SECONDS = 24 * 3600
+
+
+def activity_rows() -> list[dict]:
+    """The runs going, waiting, or just stopped, for the Activity page and the icon.
+
+    Reads the run files alone, not the series: this is asked every few seconds.
+    """
+    runs = []
+    for path in series_mod.series_root().glob("*/publish/*/run.json"):
+        run = _read_json(path, {})
+        state = "stalled" if _stale(run) else run.get("state")
+        quiet = _age_seconds(run.get("heartbeat_at") or run.get("claimed_at")
+                             or run.get("requested_at"))
+        if state in ("queued", "running") or (
+                quiet is not None and (state == "failed" and quiet < SHOW_FAILED_SECONDS
+                                       or state == "stalled" and quiet < SHOW_STALLED_SECONDS)):
+            runs.append((state, run))
+    order = {"running": 0, "stalled": 1, "failed": 2, "queued": 3}
+    runs.sort(key=lambda r: (order[r[0]], r[1].get("requested_at") or "", r[1].get("batch_order") or 0))
+
+    pace = next((p for state, run in runs if state == "running" and (p := _run_pace(run))), None)
+    now, ahead, rows = datetime.now(timezone.utc).timestamp(), 0, []
+    for state, run in runs:
+        progress = run.get("progress") or {}
+        posted = len(progress.get("posted") or [])
+        total = max(int(progress.get("total") or 0), posted)
+        going = state in ("running", "queued")
+        if going:
+            ahead += total - posted
+        failed = progress.get("failed") or []
+        rows.append({
+            "sid": run.get("series_id"), "name": run.get("series_name") or "A novel",
+            "state": state, "current": progress.get("current"), "posted": posted, "total": total,
+            "eta": now + pace * ahead if going and pace else None,
+            "error": (failed[-1].get("error") or "") if state == "failed" and failed else ""})
+    return rows
+
+
+def _run_pace(run: dict) -> float | None:
+    """Seconds a chapter, over the last few posted. A resumed run's pause is not counted."""
+    try:
+        at = [datetime.fromisoformat(p["at"]).timestamp()
+              for p in (run.get("progress") or {}).get("posted") or []][-11:]
+    except (KeyError, TypeError, ValueError):
+        return None
+    gaps = sorted(b - a for a, b in zip(at, at[1:]))
+    return max(gaps[len(gaps) // 2], 1.0) if gaps else None
+
+
 def _call_off_batch(run: dict) -> int:
     """Cancel what a stopped run's batch still had waiting. Returns how many."""
     if not run.get("batch"):

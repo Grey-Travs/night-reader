@@ -84,6 +84,7 @@ from translation_bot.validate import validate_translation
 from . import auto_backup
 from . import autostart
 from . import console
+from . import posting
 from . import docexport as doc_export
 from . import errors
 from .locks import file_lock
@@ -5264,6 +5265,8 @@ def activity_snapshot(*, brief: bool = False) -> dict:
         "now": now,
         "jobs": jobs,
         "queued": sum(j["in_queue"] for j in jobs),
+        # Chapters going up on the site: the browser does it, so these are not jobs here.
+        "posting": posting.activity_rows(),
         # Those running go side by side, so the whole lot is done when the slowest is.
         "eta": max(known) if known else None,
         "typical_seconds": typical,

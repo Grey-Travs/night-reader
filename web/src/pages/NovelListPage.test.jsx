@@ -11,7 +11,7 @@ vi.mock('../api', () => ({
 
 const row = (over) => ({
   id: 'a1', series: true, name: 'Alpha', status: 'ongoing', archived: false, nu_url: 'https://www.novelupdates.com/series/alpha/',
-  meiko_url: 'https://meiko.studio/page/x/series/y/', translated: 9, chapters: 10, on_meiko: 8, synopsis: '', picture: null, ...over,
+  meiko_url: 'https://meiko.studio/page/x/series/y/', chapters: 10, on_meiko: 8, synopsis: '', picture: null, ...over,
 })
 const show = () => render(<MemoryRouter><NovelListPage /></MemoryRouter>)
 
@@ -25,7 +25,7 @@ describe('The novel list', () => {
     show()
     expect((await screen.findByRole('link', { name: 'NovelUpdates ↗' })).getAttribute('href')).toContain('/series/alpha/')
     expect(screen.getByRole('link', { name: 'meiko ↗' }).getAttribute('href')).toContain('meiko.studio')
-    expect(screen.getByText(/9 of 10 chapters translated · 8 on meiko/)).toBeTruthy()
+    expect(screen.getByText(/10 chapters · 8 on meiko/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'No NovelUpdates link 1' }))
     expect(screen.queryByText('Alpha')).toBeNull()
     expect(screen.getByRole('link', { name: 'Beta' }).getAttribute('href')).toBe('/novel/b2')

@@ -152,3 +152,26 @@ describe('the sidebar status line', () => {
     expect(container.textContent).toBe('')
   })
 })
+
+describe('Posting on the Activity page', () => {
+  const rows = [
+    { sid: 's1', name: 'Alpha', state: 'running', current: 'Chapter 12', posted: 11, total: 31, eta: 1_800_000_100, error: '' },
+    { sid: 's2', name: 'Beta', state: 'queued', current: null, posted: 0, total: 25, eta: 1_800_000_900, error: '' },
+  ]
+
+  it('shows how far along each novel is, and links to Posting', async () => {
+    api.activity.mockResolvedValue(snapshot({ jobs: [], queued: 0, posting: rows }))
+    render(<MemoryRouter><ActivityPage /></MemoryRouter>)
+    expect(await screen.findByText('Posting Chapter 12')).toBeTruthy()
+    expect(screen.getByText('11 of 31')).toBeTruthy()
+    expect(screen.getByText(/^45 chapters left · done around/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Beta' }).getAttribute('href')).toBe('/posting?sid=s2')
+    expect(screen.queryByText(/^Nothing is running/)).toBeNull()
+  })
+
+  it('leads the line at the foot of the sidebar', () => {
+    render(<MemoryRouter><StatusLine act={snapshot({ posting: rows })} /></MemoryRouter>)
+    expect(screen.getByText('Posting Chapter 12 · Alpha')).toBeTruthy()
+    expect(screen.getByText(/^11 of 31 · 1 more novel · done ~.* · 4 translating$/)).toBeTruthy()
+  })
+})

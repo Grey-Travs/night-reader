@@ -415,3 +415,28 @@ def test_the_extension_picks_the_right_boxes_and_only_wrong_prices():
         p(audit, (t) => site[t]).map((x) => [x.title, x.now, x.to])]))
     """, str(ext)], capture_output=True, encoding="utf-8", check=True).stdout
     assert json.loads(out) == [["title", "synopsis", None, None, None], [["a", 0, 55], ["c", 5, 0]]]
+
+
+def test_activity_shows_what_is_being_posted_and_what_waits(client):
+    one = linked(client, "Alpha", [novel("Alpha 1", 4, 4)], "a")
+    two = linked(client, "Beta", [novel("Beta 1", 2, 2)], "b")
+    assert client.get("/api/activity").json()["posting"] == []
+    assert not tray.jobs_running()
+    client.post("/api/posting/batch", json={"sids": [one, two]})
+    claimed = posting.claim_run("https://meiko.studio/page/x/series/a/", "tok")
+    for n in (1, 2):
+        posting.record_progress(one, "t1", "tok", {"kind": "posted", "title": f"Chapter {n}"})
+    posting.record_progress(one, "t1", "tok", {"kind": "current", "title": "Chapter 3"})
+    first, second = client.get("/api/activity?brief=true").json()["posting"]
+    assert (first["name"], first["state"], first["current"]) == ("Alpha", "running", "Chapter 3")
+    assert (first["posted"], first["total"]) == (2, claimed["progress"]["total"])
+    assert (second["name"], second["state"]) == ("Beta", "queued")
+    assert second["eta"] > first["eta"]
+    assert tray.jobs_running() == 1
+    posting.record_progress(one, "t1", "tok", {"kind": "failed", "title": "Chapter 3", "error": "Refused"})
+    (stopped,) = client.get("/api/activity").json()["posting"]  # Beta was called off with it
+    assert (stopped["state"], stopped["error"]) == ("failed", "Refused")
+    run = posting.load_run(one, "t1")
+    run["heartbeat_at"] = "2026-01-01T00:00:00+00:00"
+    posting._write_json(posting.run_path(one, "t1"), run)
+    assert client.get("/api/activity").json()["posting"] == []

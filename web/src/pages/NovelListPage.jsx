@@ -72,7 +72,7 @@ function Novel({ novel, onSaved }) {
           <button type="button" className="btn btn-ghost px-2 py-1 text-xs" aria-expanded={open} aria-label={`Edit ${novel.name}`} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Edit'}</button>
         </div>
         <p className="text-xs text-muted">
-          {novel.translated} of {novel.chapters} chapters translated · {novel.on_meiko ? `${novel.on_meiko} on meiko` : 'none on meiko'} · {novel.status}{novel.archived ? ' · archived' : ''}
+          {novel.chapters} chapter{novel.chapters === 1 ? '' : 's'} · {novel.on_meiko ? `${novel.on_meiko} on meiko` : 'none on meiko'} · {novel.status}{novel.archived ? ' · archived' : ''}
         </p>
         <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs">
           <SiteLink href={novel.nu_url} missing="No NovelUpdates link">NovelUpdates ↗</SiteLink>

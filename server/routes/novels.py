@@ -22,7 +22,7 @@ from translation_bot.glossary import Glossary
 from translation_bot.translator import RateLimitedError, Translator, TranslatorError
 
 from .. import posting, projects as pj, series as series_mod, setup_novel
-from .today import _glossary_file, _plain, _translated_count
+from .today import _glossary_file, _plain
 
 from server import app as core
 
@@ -75,7 +75,6 @@ def _row(record: dict, is_series: bool) -> dict:
         # Kept from before the document joined its series, if the series has none of its own.
         "nu_url": record.get("nu_url") or next((p["nu_url"] for p in parts if p.get("nu_url")), ""),
         "meiko_url": target["series_url"] if target else "",
-        "translated": sum(_translated_count(pid) for pid in pids),
         "chapters": sum(int(p.get("chapter_count") or 0) for p in parts),
         "on_meiko": sum(1 for t in site["titles"] if _ON_SITE_RE.match(str(t))),
         "synopsis": next((p["synopsis"] for p in parts if p.get("synopsis")), ""),
@@ -101,11 +100,9 @@ def novel_list() -> dict:
 def novel_csv() -> Response:
     out = io.StringIO()
     sheet = csv.writer(out)
-    sheet.writerow(["Title", "Status", "Chapters translated", "Chapters in the document",
-                    "Chapters on meiko", "NovelUpdates", "meiko"])
+    sheet.writerow(["Title", "Status", "Chapters", "Chapters on meiko", "NovelUpdates", "meiko"])
     for r in _rows():
-        sheet.writerow([r["name"], r["status"], r["translated"], r["chapters"], r["on_meiko"],
-                        r["nu_url"], r["meiko_url"]])
+        sheet.writerow([r["name"], r["status"], r["chapters"], r["on_meiko"], r["nu_url"], r["meiko_url"]])
     # The mark at the front is what makes Excel read the curly quotes correctly.
     return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": 'attachment; filename="novels.csv"'})
@@ -181,7 +178,8 @@ def get_picture(nid: str) -> FileResponse:
 # ---- a synopsis when there is none --------------------------------------------------------
 
 def _opening(pids: list[str]) -> str:
-    """The first translated chapters, in the parts' own order."""
+    """The first translated chapters, in the parts' own order, or the document's own when
+    none are translated (or it was in English to begin with)."""
     texts: list[str] = []
     for pid in pids:
         cfg = pj.project_config(core.load_global_config(), core.require_project(pid))
@@ -192,7 +190,13 @@ def _opening(pids: list[str]) -> str:
             if text:
                 texts.append(text[:_OPENING_CHARS])
             if len(texts) == _OPENING_CHAPTERS:
-                return "\n\n-----\n\n".join(texts)
+                break
+        if len(texts) == _OPENING_CHAPTERS:
+            break
+    if not texts:
+        chapters = pj.load_cached_source(pids[0]) if pids else []
+        texts = ["\n\n".join(c.paragraphs)[:_OPENING_CHARS] for c in chapters
+                 if c.paragraphs][:_OPENING_CHAPTERS]
     return "\n\n-----\n\n".join(texts)
 
 
@@ -209,12 +213,12 @@ def write_synopsis(nid: str, body: Blurb) -> dict:
     pids = _members(record, is_series)
     opening = "" if body.text.strip() else _opening(pids)
     if not body.text.strip() and not opening:
-        raise HTTPException(409, "Translate the first chapter first: the synopsis is written from it.")
+        raise HTTPException(409, "There are no chapters yet to write a synopsis from.")
     cfg = pj.project_config(core.load_global_config(), core.require_project(pids[0]))
     names = [f"{e.english} ({e.korean}) {e.pronoun}".strip()
              for e in Glossary.load(_glossary_file(pids[0])).entries() if e.type == "name"]
     try:
-        text = setup_novel.write_blurb(Translator(cfg.anthropic, cfg.translation),
+        text = setup_novel.write_blurb(Translator(cfg.anthropic, cfg.translation).quick(),
                                        title=record.get("name") or "", synopsis=body.text,
                                        opening=opening, names="\n".join(names[:80]))
     except (RateLimitedError, TranslatorError) as exc:

@@ -66,6 +66,26 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def _posting(snap: dict) -> tuple[dict | None, int, float | None]:
+    """The novel being posted (or first in line), how many wait behind it, and when all of
+    them should be up."""
+    rows = [r for r in snap.get("posting") or [] if r["state"] in ("running", "queued")]
+    if not rows:
+        return None, 0, None
+    return rows[0], len(rows) - 1, rows[-1].get("eta")
+
+
+def _posting_line(snap: dict) -> str | None:
+    row, behind, eta = _posting(snap)
+    if row is None:
+        return None
+    if row["state"] == "queued":
+        return f"Posting {row['name']}: waiting for a meiko tab"
+    return (f"Posting {row['name']}: {row['posted']} of {row['total']}"
+            + (f", {_plural(behind, 'more novel')}" if behind else "")
+            + (f" · done ~{_clock(eta)}" if eta else ""))
+
+
 MENU_NOVELS = 3                 # novels listed by name in the menu; the rest are counted
 
 
@@ -75,7 +95,11 @@ def menu_lines(snap: dict | None) -> list[str]:
     if not snap:
         return ["Starting…"]
     jobs = snap.get("jobs") or []
-    lines = []
+    posting = _posting_line(snap)
+    lines = [posting] if posting else []
+    lines += [f"⚠ Posting {r['name']} {'stopped' if r['state'] == 'failed' else 'went quiet'}"
+              f" at {r['posted']} of {r['total']}"
+              for r in snap.get("posting") or [] if r["state"] in ("failed", "stalled")]
     for job in jobs[:MENU_NOVELS]:
         waiting = len(job.get("pending") or [])
         lines.append(f"{job.get('name') or 'Novel'}: {_doing(job)}"
@@ -86,7 +110,7 @@ def menu_lines(snap: dict | None) -> list[str]:
         left = f"{_plural(snap.get('queued', 0), 'chapter')} left"
         lines.append(left + (f" · done ~{_clock(snap['eta'])}" if snap.get("eta")
                              else " · finish time after this chapter"))
-    else:
+    elif not lines:
         lines.append("Nothing running")
     failed = snap.get("failed_count") or 0
     lines.append(f"⚠ {_plural(failed, 'failed chapter')}: open to retry" if failed
@@ -105,7 +129,12 @@ def tooltip(snap: dict | None) -> str:
     today = snap.get("today") or {}
     tally = f"today {today.get('done', 0)} done" + (
         f", {today['failed']} failed" if today.get("failed") else "")
-    if not jobs:
+    posting = _posting_line(snap)
+    if posting:
+        # First, and the translating counted after it: Windows cuts the end off.
+        text = f"{TITLE}: {posting}" + (
+            f" · translating, {snap.get('queued', 0)} left" if jobs else "")
+    elif not jobs:
         text = f"{TITLE}: nothing running · {tally}"
     else:
         job = next((j for j in jobs if j.get("current") is not None), jobs[0])
@@ -131,9 +160,14 @@ def dot(snap: dict | None, now: float | None = None) -> str | None:
         except (TypeError, ValueError):
             pass
     jobs = snap.get("jobs") or []
+    posting = {r["state"] for r in snap.get("posting") or []}
+    if "failed" in posting:
+        return "failed"
+    if "stalled" in posting or ("queued" in posting and "running" not in posting):
+        return "waiting"
     if any(j.get("waiting") or j.get("hold") or j.get("paused") for j in jobs):
         return "waiting"
-    return "working" if jobs else None
+    return "working" if jobs or posting else None
 
 
 def supported() -> bool:
@@ -141,16 +175,22 @@ def supported() -> bool:
 
 
 def jobs_running() -> int:
-    """Jobs still working in this process.
+    """Jobs still working in this process, and novels being posted, which the browser does
+    with this app answering it.
 
     Read through ``sys.modules`` because uvicorn imports the app itself, by name, after
     the icon is already up; until it has, nothing can be running.
     """
     app = sys.modules.get("server.app")
     try:
-        return app.jobs_running() if app else 0
+        jobs = app.jobs_running() if app else 0
     except Exception:  # noqa: BLE001 - a question for a menu click must never crash it
         return 0
+    posting = sys.modules.get("server.posting")
+    try:
+        return jobs + (sum(r["state"] == "running" for r in posting.activity_rows()) if posting else 0)
+    except Exception:  # noqa: BLE001
+        return jobs
 
 
 def ask(question: str) -> bool:

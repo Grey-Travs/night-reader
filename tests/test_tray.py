@@ -286,3 +286,30 @@ def test_a_status_line_opens_the_activity_page():
     icon, _stops, _asked, opened = _tray()
     icon.open_activity()
     assert opened == ["http://localhost:8000/activity"]
+
+
+# ---- chapters going up on the site --------------------------------------------------------
+
+def _post(**over):
+    return {"sid": "s1", "name": "Alpha", "state": "running", "current": "Chapter 12", "posted": 11,
+            "total": 31, "eta": None, "error": "", **over}
+
+
+def test_posting_leads_the_menu_and_the_tooltip():
+    eta = 1_800_000_000.0
+    rows = [_post(), _post(name="Beta", state="queued", posted=0, eta=eta)]
+    line = f"Posting Alpha: 11 of 31, 1 more novel · done ~{tray._clock(eta)}"
+    assert tray.menu_lines(_snap(posting=rows))[:2] == [line, "No failed chapters"]
+    assert tray.tooltip(_snap(posting=rows)) == f"Night Reader: {line}"
+    both = _snap(posting=rows, jobs=[_job()], queued=4)
+    assert tray.tooltip(both).endswith("translating, 4 left")
+    assert "ch 87" in tray.menu_lines(both)[1]
+
+
+def test_the_dot_follows_posting():
+    assert tray.dot(_snap(posting=[_post()])) == "working"
+    assert tray.dot(_snap(posting=[_post(), _post(state="queued")])) == "working"
+    assert tray.dot(_snap(posting=[_post(state="queued")])) == "waiting"
+    assert tray.dot(_snap(posting=[_post(state="stalled")])) == "waiting"
+    assert tray.dot(_snap(posting=[_post(state="failed")])) == "failed"
+    assert "⚠ Posting Alpha stopped at 11 of 31" in tray.menu_lines(_snap(posting=[_post(state="failed")]))
