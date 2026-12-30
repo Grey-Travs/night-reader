@@ -65,6 +65,11 @@ class TranslationConfig(BaseModel):
     # Compare each finished chapter with its Korean and flag wrong meanings
     # (translation_bot/meaning.py). Only flags; one more Claude call per chapter.
     meaning_check: bool = True
+    # Give each chapter the end of the one before, the story so far and the cast
+    # (translation_bot/story.py). One small extra call per chapter keeps the notes.
+    story_memory: bool = True
+    # Smooth stiff lines with the Korean alongside (translation_bot/polish.py).
+    polish: bool = True
     # The source doc mixes Korean tabs with already-translated English tabs. Skip
     # tabs that are already English (below this Hangul fraction) instead of wastefully
     # "translating" English -> English.

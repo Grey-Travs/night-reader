@@ -311,9 +311,11 @@ def _chunk_paragraphs(paragraphs: list[str], threshold: int) -> list[list[str]]:
 
 
 def _build_user_message(
-    source: str, *, continuity: str | None = None, extra_instruction: str = ""
+    source: str, *, continuity: str | None = None, extra_instruction: str = "",
+    before: str = "",
 ) -> str:
-    parts: list[str] = []
+    """``before`` is what the story module says came before this chapter, already fenced."""
+    parts: list[str] = [before] if before else []
     if continuity:
         parts.append(
             "The following preceding text is FOR CONTINUITY ONLY — do not "
@@ -334,6 +336,11 @@ class Translator:
         # Established English spellings (incl. names learned from already-English
         # chapters) injected into every chapter so new translations match them.
         self.canonical_names = canonical_names or []
+
+    def quick(self) -> "Translator":
+        """The same model thinking less, for keeping notes rather than writing prose."""
+        return Translator(self.cfg.model_copy(update={"effort": "low"}), self.tcfg,
+                          canonical_names=self.canonical_names)
 
     def _options(self, system_text: str, max_turns: int = 1, *,
                  tools: list[str] | None = None,
@@ -463,9 +470,17 @@ class Translator:
         extra_instruction: str = "",
         retry_reminder: bool = False,
         hooks: StreamHooks | None = None,
+        before: str = "",
+        provisional: list[GlossaryEntry] | None = None,
     ) -> TranslationResult:
+        """``provisional`` are names earlier chapters used that nobody has approved yet."""
+        glossary_block = format_injection(glossary_entries)
+        if provisional:
+            glossary_block += (
+                "\n\nUsed in earlier chapters and not confirmed yet. Keep to these same "
+                "spellings too, so the novel stays consistent:\n" + format_injection(provisional))
         system_text = build_system_prompt(
-            format_injection(glossary_entries),
+            glossary_block,
             web_access=self.cfg.web_access,
             honorific_note=self.tcfg.honorific_note,
             style_note=self.tcfg.style_note,
@@ -480,7 +495,8 @@ class Translator:
         if chapter.metrics.char_count <= self.tcfg.chunk_threshold:
             if hooks is not None:
                 hooks.chunk(1, 1)
-            user_text = _build_user_message(chapter.text, extra_instruction=reminder)
+            user_text = _build_user_message(chapter.text, extra_instruction=reminder,
+                                            before=before)
             text, u, c = self._call(system_text, user_text, hooks=hooks)
             _accumulate(usage, u)
             cost += c
@@ -501,7 +517,8 @@ class Translator:
             if hooks is not None:
                 hooks.chunk(i + 1, len(chunks))
             user_text = _build_user_message(
-                "\n\n".join(chunk_paras), continuity=continuity, extra_instruction=reminder
+                "\n\n".join(chunk_paras), continuity=continuity, extra_instruction=reminder,
+                before=before if i == 0 else "",
             )
             text, u, c = self._call(system_text, user_text, hooks=hooks)
             _accumulate(usage, u)

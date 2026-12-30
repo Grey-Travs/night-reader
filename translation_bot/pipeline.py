@@ -11,15 +11,18 @@ from __future__ import annotations
 import re
 import shutil
 import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from .atomic import atomic_write_text
 from .config import Config
 from .locks import file_lock
 from .docs_extract import Chapter, extract_chapters, fetch_document, hangul_fraction
-from .glossary import Glossary, queue_new_terms
+from .glossary import Glossary, load_pending, provisional_entries, queue_new_terms
 from .google_auth import build_docs_service, get_credentials
 from . import meaning as meaning_mod
+from . import polish as polish_mod
 from .sanitize import (
     remove_snippets,
     strip_export_footer,
@@ -28,6 +31,8 @@ from .sanitize import (
     strip_source_header,
 )
 from . import state as state_mod
+from . import story as story_mod
+from .story import StoryContext
 from .state import State
 from .translator import (
     RateLimitedError,
@@ -266,6 +271,162 @@ def _source_number(chapter: Chapter) -> str | None:
         return None
 
 
+def corrective_instruction(failures: list[str], conflicts: list[dict] | None = None) -> str:
+    """Build a failure-targeted correction to feed the AI re-translation."""
+    joined = " ".join(failures or []).lower()
+    parts: list[str] = []
+    # Gender first: it is the most common flag, and the one the model cannot recover
+    # from on its own — Korean drops the subject, so without being told outright it
+    # just re-guesses and reproduces the same mistake.
+    for c in conflicts or []:
+        forms = Translator._PRONOUN_FORMS.get(c.get("expected", ""))
+        if not forms or not c.get("name"):
+            continue
+        parts.append(
+            f"GENDER: {c['name']} is {c['expected']}. Use {forms} for EVERY reference to "
+            f"{c['name']}, in narration and in dialogue, for the whole chapter. The "
+            f"previous attempt used the opposite pronoun {c.get('hits', 0)} time(s). "
+            f"Never contradict this.")
+    if "length ratio" in joined and "below" in joined:
+        parts.append("The previous attempt was too SHORT — it likely omitted or summarized content. "
+                     "Translate the chapter COMPLETELY: render every sentence and detail, omit nothing, condense nothing.")
+    if "length ratio" in joined and "above" in joined:
+        parts.append("The previous attempt was too LONG — it likely added or over-expanded content. "
+                     "Translate faithfully and tightly: do not add, embellish, or pad anything not in the source.")
+    if "paragraph count" in joined:
+        parts.append("Match the source's paragraph structure exactly — keep the same paragraph breaks; do not merge or split paragraphs.")
+    if "untranslated korean" in joined:
+        parts.append("Translate ALL Korean into English — leave no Korean in the output except intentional sound effects.")
+    if "leaked" in joined:
+        parts.append("Output ONLY the finished translation — no notes, reasoning, or meta-commentary of any kind.")
+    if not parts:
+        parts.append("The previous attempt failed an automated fidelity check. Translate completely and faithfully — "
+                     "omit nothing, add nothing, and match the source structure.")
+    return "CORRECTION REQUIRED. " + " ".join(parts)
+
+
+@dataclass
+class Previous:
+    """One of the chapters just before the one being translated."""
+
+    project_dir: Path        # its own document's folder: a series runs across several
+    chapter: Chapter
+    english: str | None      # as it reads now, or None when it isn't translated
+
+
+# Chapters back to look for notes, and to read when notes have to be caught up.
+STORY_LOOKBACK = 4
+_RETRIES = 2
+_CATCH_UP = 3
+
+
+def story_before(previous: list[Previous], translator: Translator, glossary: Glossary,
+                 state: State, index: int, hooks: StreamHooks | None = None) -> StoryContext:
+    """What came before, given the chapters just before it (nearest first).
+
+    When the nearest one is translated but has no notes (a novel begun before notes were
+    kept, or a call that failed), they are made now from the last few chapters. A usage
+    limit or a stop there is raised: the chapter has not been started, so nothing is lost,
+    and the translation would only have met the same limit. Any other failure means less
+    context, never a failed chapter.
+    """
+    if not previous:
+        return StoryContext()
+    nearest = previous[0]
+    found, notes = len(previous), None
+    for i, p in enumerate(previous):
+        notes = story_mod.load_memory(p.project_dir, p.chapter.index,
+                                      p.chapter.metrics.content_hash)
+        if notes:
+            found = i
+            break
+    missed = [p for p in previous[:found] if p.english][:_CATCH_UP]
+    if missed and nearest.english:
+        if hooks is not None:
+            hooks.stage("remembering")
+        text = "\n\n* * *\n\n".join(p.english for p in reversed(missed))
+        try:
+            fresh, usage, cost = story_mod.update_memory(
+                translator.quick(), notes, text,
+                glossary.relevant_to("\n".join(p.chapter.text for p in missed)),
+                hooks=_quiet(hooks))
+            state.add_usage(index, usage, cost)
+            if fresh:
+                notes, found = fresh, 0
+                story_mod.save_memory(nearest.project_dir, nearest.chapter.index, fresh,
+                                      nearest.chapter.metrics.content_hash)
+        except (RateLimitedError, TranslationAborted):
+            raise
+        except Exception:  # noqa: BLE001 — see the docstring
+            pass
+    notes = notes or {}
+    return StoryContext(
+        so_far=notes.get("so_far", ""), scene=notes.get("scene", ""),
+        cast=notes.get("cast") or [], gap=bool(notes) and found > 0,
+        previous_english=story_mod.tail(nearest.english or ""),
+        previous_korean=story_mod.tail(stripped_chapter(nearest.chapter).text))
+
+
+def _quiet(hooks: StreamHooks | None) -> StreamHooks | None:
+    """Only the stop signal: these answers are JSON and must not stream as prose."""
+    return StreamHooks(abort=hooks.abort) if hooks is not None else None
+
+
+def _remember(translator: Translator, chapter: Chapter, src: Chapter, prose: str,
+              context: StoryContext, glossary: Glossary, cfg: Config, state: State,
+              hooks: StreamHooks | None = None) -> None:
+    """Write the notes the next chapter will start from. Never raises: the chapter is
+    already saved, and the next one makes any notes that are missing."""
+    if not cfg.translation.story_memory:
+        return
+    if hooks is not None:
+        hooks.stage("remembering")
+    try:
+        notes, usage, cost = story_mod.update_memory(
+            translator.quick(), context.memory() if context else None, prose,
+            glossary.relevant_to(src.text), hooks=_quiet(hooks))
+        state.add_usage(chapter.index, usage, cost)
+        if notes:
+            story_mod.save_memory(cfg.paths.state_file.parent, chapter.index, notes,
+                                  chapter.metrics.content_hash)
+    except Exception:  # noqa: BLE001 — see the docstring
+        pass
+
+
+def _polish(translator: Translator, src: Chapter, result: TranslationResult,
+            validation: ValidationResult, context: StoryContext, glossary: Glossary,
+            cfg: Config, state: State, hooks: StreamHooks | None = None,
+            ) -> tuple[TranslationResult, ValidationResult]:
+    """Smooth the stiff lines, keeping the result only if it still passes every check the
+    unpolished chapter passed. A finished translation is never lost to this: any failure,
+    a usage limit included, leaves it as it was."""
+    if not cfg.translation.polish:
+        return result, validation
+    if hooks is not None:
+        hooks.stage("polishing")
+    relevant = glossary.relevant_to(src.text)
+    try:
+        prose, changes, usage, cost = polish_mod.polish(
+            translator, src.text, result.prose, relevant,
+            honorific_note=cfg.translation.honorific_note,
+            style_note=cfg.translation.style_note, context=context, hooks=_quiet(hooks))
+        state.add_usage(src.index, usage, cost)
+    except TranslationAborted:
+        raise
+    except Exception:  # noqa: BLE001 — see the docstring
+        state.update(src.index, polished=None)
+        return result, validation
+    state.update(src.index, polished=changes)
+    if not changes:
+        return result, validation
+    after = validate_translation(src, prose, cfg.validation, relevant)
+    if len(after.failures) > len(validation.failures):
+        state.update(src.index, polished=0)
+        return result, validation
+    result.prose = prose
+    return result, after
+
+
 def _translate_with_retry(
     translator: Translator,
     chapter: Chapter,
@@ -273,12 +434,32 @@ def _translate_with_retry(
     cfg: Config,
     state: State,
     hooks: StreamHooks | None = None,
+    context: StoryContext | None = None,
 ) -> tuple[TranslationResult, ValidationResult]:
-    """Translate, validate, and auto-retry once on failure with the same glossary."""
+    """Translate and validate; on failure try again, told exactly what went wrong.
+
+    Two more tries at most, and the best of them is kept rather than the last: a retry can
+    come back worse than what it was meant to fix.
+    """
     relevant = glossary.relevant_to(chapter.text)
+    # Whoever was in the last scene is probably in this one, even if the Korean only calls
+    # them "he". Shown to the translator; the checks below use this chapter's own names.
+    shown = relevant
+    if context and context.previous_korean:
+        shown = glossary.relevant_to(context.previous_korean + "\n" + chapter.text)
+    before = story_mod.render(context, glossary.entries())
+    seen_text = chapter.text + "\n" + (context.previous_korean if context else "")
+    provisional = [e for e in provisional_entries(glossary, load_pending(cfg.paths.glossary_pending))
+                   if e.korean in seen_text]
+    extras = {}
+    if before:
+        extras["before"] = before
+    if provisional:
+        extras["provisional"] = provisional
     extra = cfg.translation.extra_instruction
 
-    result = translator.translate_chapter(chapter, relevant, extra_instruction=extra, hooks=hooks)
+    result = translator.translate_chapter(chapter, shown, extra_instruction=extra, hooks=hooks,
+                                          **extras)
     _drop_leaked_heading(result, chapter)
     state.add_usage(chapter.index, result.usage, result.cost_usd)
     state.update(chapter.index, status=state_mod.STATUS_TRANSLATED)
@@ -287,17 +468,30 @@ def _translate_with_retry(
     if validation.ok:
         return result, validation
 
-    # One emphatic corrective retry with the same glossary. The first attempt's text
-    # was already streamed to any watcher, so tell it to discard and start over.
-    if hooks is not None:
-        hooks.reset("retry")
-    retry = translator.translate_chapter(chapter, relevant, extra_instruction=extra,
-                                         retry_reminder=True, hooks=hooks)
-    _drop_leaked_heading(retry, chapter)
-    state.add_usage(chapter.index, retry.usage, retry.cost_usd)
-    retry_validation = validate_translation(chapter, retry.prose, cfg.validation, relevant)
-    retry.warnings = ["[retry attempt]", *retry.warnings]
-    return retry, retry_validation
+    best, best_validation = result, validation
+    for _ in range(_RETRIES):
+        # The last attempt's text was already streamed to any watcher, so tell it to
+        # discard that and start over.
+        if hooks is not None:
+            hooks.reset("retry")
+        fix = corrective_instruction(best_validation.failures, best_validation.pronoun_conflicts)
+        try:
+            retry = translator.translate_chapter(
+                chapter, shown, extra_instruction=f"{extra}\n\n{fix}" if extra else f"\n\n{fix}",
+                retry_reminder=True, hooks=hooks, **extras)
+        except (RateLimitedError, TranslationAborted):
+            raise
+        except Exception:  # noqa: BLE001 — the attempt already in hand is worth keeping
+            break
+        _drop_leaked_heading(retry, chapter)
+        state.add_usage(chapter.index, retry.usage, retry.cost_usd)
+        retry_validation = validate_translation(chapter, retry.prose, cfg.validation, relevant)
+        retry.warnings = ["[retry attempt]", *retry.warnings]
+        if len(retry_validation.failures) <= len(best_validation.failures):
+            best, best_validation = retry, retry_validation
+        if best_validation.ok:
+            break
+    return best, best_validation
 
 
 def _deep_check_and_fix(
@@ -356,6 +550,14 @@ def _record_meaning(translator: Translator, src: Chapter, prose: str, glossary: 
     state.update(src.index, meaning=meaning_mod.to_record(issues))
 
 
+def _context_for(chapter: Chapter, previous: Callable[[], list[Previous]] | None,
+                 translator: Translator, glossary: Glossary, cfg: Config, state: State,
+                 hooks: StreamHooks | None = None) -> StoryContext:
+    if previous is None or not cfg.translation.story_memory:
+        return StoryContext()
+    return story_before(previous(), translator, glossary, state, chapter.index, hooks)
+
+
 def process_chapter(
     chapter: Chapter,
     total: int,
@@ -364,8 +566,12 @@ def process_chapter(
     cfg: Config,
     state: State,
     hooks: StreamHooks | None = None,
+    previous: Callable[[], list[Previous]] | None = None,
 ) -> str:
     """Run one chapter through translate/validate/write. Returns the final status.
+
+    ``previous`` finds the chapters just before this one, nearest first; without it the
+    chapter is translated on its own.
 
     ``hooks`` is optional live progress (the web worker uses it to stream the English
     into the UI and to honour a user stop); the CLI passes nothing and behaves as before.
@@ -403,7 +609,11 @@ def process_chapter(
     if hooks is not None:
         hooks.source(src.paragraphs)
 
-    result, validation = _translate_with_retry(translator, src, glossary, cfg, state, hooks)
+    context = _context_for(chapter, previous, translator, glossary, cfg, state, hooks)
+    result, validation = _translate_with_retry(translator, src, glossary, cfg, state, hooks,
+                                               context)
+    result, validation = _polish(translator, src, result, validation, context, glossary, cfg,
+                                 state, hooks)
 
     # Optional AI deep-check layer (off | flagged | always). "flagged" only spends a
     # call on chapters the fast checks already rejected; "always" checks every chapter.
@@ -436,6 +646,7 @@ def process_chapter(
         new_terms_queued=queued,
     )
     _record_meaning(translator, src, result.prose, glossary, cfg, state, hooks)
+    _remember(translator, chapter, src, result.prose, context, glossary, cfg, state, hooks)
     return status
 
 
@@ -448,6 +659,7 @@ def repair_chapter(
     state: State,
     *,
     instruction: str,
+    previous: Callable[[], list[Previous]] | None = None,
 ) -> str:
     """Re-translate one chapter with a failure-targeted corrective instruction, and
     ALWAYS write the result (unlike :func:`process_chapter`, which discards a still-
@@ -466,7 +678,11 @@ def repair_chapter(
     base = (cfg.translation.extra_instruction or "").strip()
     cfg.translation.extra_instruction = f"{base}\n\n{instruction}".strip() if base else instruction
 
-    result, validation = _translate_with_retry(translator, src, glossary, cfg, state)
+    context = _context_for(chapter, previous, translator, glossary, cfg, state)
+    result, validation = _translate_with_retry(translator, src, glossary, cfg, state,
+                                               context=context)
+    result, validation = _polish(translator, src, result, validation, context, glossary, cfg,
+                                 state)
     mode = getattr(cfg.translation, "deep_check", "flagged")
     if mode == "always" or (mode == "flagged" and not validation.ok):
         result, validation = _deep_check_and_fix(translator, src, result, validation, cfg, glossary.relevant_to(src.text))
@@ -488,6 +704,7 @@ def repair_chapter(
         new_terms_queued=queued,
     )
     _record_meaning(translator, src, result.prose, glossary, cfg, state)
+    _remember(translator, chapter, src, result.prose, context, glossary, cfg, state)
     return status
 
 

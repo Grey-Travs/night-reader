@@ -59,6 +59,9 @@ from translation_bot.pipeline import (
     previous_chapter_path,
     process_chapter,
     read_audit_translation,
+    corrective_instruction,
+    Previous,
+    STORY_LOOKBACK,
     repair_chapter,
     stripped_chapter,
     write_chapter_file,
@@ -1408,38 +1411,8 @@ def failure_flags(failures: list[str]) -> list[str]:
     return seen
 
 
-def _corrective_instruction(failures: list[str], conflicts: list[dict] | None = None) -> str:
-    """Build a failure-targeted correction to feed the AI re-translation."""
-    joined = " ".join(failures or []).lower()
-    parts: list[str] = []
-    # Gender first: it is the most common flag, and the one the model cannot recover
-    # from on its own — Korean drops the subject, so without being told outright it
-    # just re-guesses and reproduces the same mistake.
-    for c in conflicts or []:
-        forms = Translator._PRONOUN_FORMS.get(c.get("expected", ""))
-        if not forms or not c.get("name"):
-            continue
-        parts.append(
-            f"GENDER: {c['name']} is {c['expected']}. Use {forms} for EVERY reference to "
-            f"{c['name']}, in narration and in dialogue, for the whole chapter. The "
-            f"previous attempt used the opposite pronoun {c.get('hits', 0)} time(s). "
-            f"Never contradict this.")
-    if "length ratio" in joined and "below" in joined:
-        parts.append("The previous attempt was too SHORT — it likely omitted or summarized content. "
-                     "Translate the chapter COMPLETELY: render every sentence and detail, omit nothing, condense nothing.")
-    if "length ratio" in joined and "above" in joined:
-        parts.append("The previous attempt was too LONG — it likely added or over-expanded content. "
-                     "Translate faithfully and tightly: do not add, embellish, or pad anything not in the source.")
-    if "paragraph count" in joined:
-        parts.append("Match the source's paragraph structure exactly — keep the same paragraph breaks; do not merge or split paragraphs.")
-    if "untranslated korean" in joined:
-        parts.append("Translate ALL Korean into English — leave no Korean in the output except intentional sound effects.")
-    if "leaked" in joined:
-        parts.append("Output ONLY the finished translation — no notes, reasoning, or meta-commentary of any kind.")
-    if not parts:
-        parts.append("The previous attempt failed an automated fidelity check. Translate completely and faithfully — "
-                     "omit nothing, add nothing, and match the source structure.")
-    return "CORRECTION REQUIRED. " + " ".join(parts)
+# Built where the automatic retry can use it too.
+_corrective_instruction = corrective_instruction
 
 
 @app.get("/api/review")
@@ -3413,6 +3386,50 @@ class TaskRefused(Exception):
     """
 
 
+def chapters_before(pid: str, index: int, limit: int = STORY_LOOKBACK) -> list[Previous]:
+    """The chapters just before this one in the story, nearest first.
+
+    In a series that crosses documents, so part 2 opens knowing how part 1 ended. Reads
+    only what is on disk, and never raises: with nothing found the chapter is translated
+    on its own.
+    """
+    try:
+        refs = _refs_before(pid, index, limit)
+        out: list[Previous] = []
+        docs: dict[str, tuple[Config, dict[int, Chapter], int]] = {}
+        for rpid, i in refs:
+            if rpid not in docs:
+                project = pj.get_project(rpid)
+                if project is None:
+                    continue
+                cfg = pj.project_config(load_global_config(), project)
+                chapters = pj.load_cached_source(rpid)
+                docs[rpid] = (cfg, {c.index: c for c in chapters}, _output_total(rpid, chapters))
+            cfg, by_index, total = docs[rpid]
+            ch = by_index.get(i)
+            if ch is None or not ch.paragraphs:
+                continue
+            english = current_translation(cfg, i, total)
+            if english is None and hangul_fraction(ch.text) < cfg.translation.min_hangul_fraction:
+                english = ch.text  # a tab that was English to begin with
+            out.append(Previous(pj.PROJECTS_DIR / rpid, ch, english))
+        return out
+    except Exception as exc:  # noqa: BLE001 — context is a help, never a requirement
+        errors.log_error(errors.explain(exc), where=f"story/{pid}/{index}")
+        return []
+
+
+def _refs_before(pid: str, index: int, limit: int) -> list[tuple[str, int]]:
+    series = series_mod.series_for_project(pid)
+    if series:
+        order = [(r.get("project_id"), r.get("index")) for r in
+                 series_mod.reading_order(series, series_mod.load_mapping(series["id"]))]
+        if (pid, index) in order:
+            at = order.index((pid, index))
+            return order[max(0, at - limit):at][::-1]
+    return [(pid, i) for i in range(index - 1, max(0, index - 1 - limit), -1)]
+
+
 def _run_task(
     kind: str,
     ch: Chapter,
@@ -3422,13 +3439,15 @@ def _run_task(
     cfg: Config,
     state: State,
     hooks: StreamHooks,
+    pid: str = "",
 ) -> str:
     """Run one queued item. Blocking — always called via run_in_threadpool."""
+    before = (lambda: chapters_before(pid, ch.index)) if pid else None
     if kind == TASK_RESOLVE:
         rec = state.get(ch.index) or {}
         instruction = _corrective_instruction(rec.get("failures", []), pronoun_conflicts(rec))
         return repair_chapter(ch, total, translator, glossary, cfg, state,
-                              instruction=instruction)
+                              instruction=instruction, previous=before)
     if kind == TASK_PRONOUNS:
         try:
             return fix_pronouns_chapter(ch, total, translator, glossary, cfg, state,
@@ -3438,7 +3457,7 @@ def _run_task(
             # The guard rejected the rewrite, or there was nothing to correct. Either
             # way the chapter on disk is untouched — say so instead of failing it.
             raise TaskRefused(str(exc)) from exc
-    return process_chapter(ch, total, translator, glossary, cfg, state, hooks)
+    return process_chapter(ch, total, translator, glossary, cfg, state, hooks, before)
 
 
 class Job:
@@ -4162,6 +4181,10 @@ async def _run_worker(job: Job, cfg: Config) -> None:
                          "status": "validated",
                          "title": ch.title, "skipped": True})
             continue
+        # Read again for every chapter: names approved or corrected while a long queue
+        # runs should reach the very next chapter, not the next time the novel is queued.
+        glossary = Glossary.load(cfg.paths.glossary_json)
+        translator.canonical_names = glossary.canonical()
         # A fresh live buffer per chapter, so a reconnecting stream replays THIS
         # chapter's text and never the previous one's.
         job.abort.clear()
@@ -4175,7 +4198,7 @@ async def _run_worker(job: Job, cfg: Config) -> None:
                      "model": cfg.anthropic.model, "effort": cfg.anthropic.effort})
         try:
             status_val = await run_in_threadpool(
-                _run_task, kind, ch, total, translator, glossary, cfg, state, hooks
+                _run_task, kind, ch, total, translator, glossary, cfg, state, hooks, job.pid
             )
         except TranslationAborted:
             # A deliberate stop, not a failure. Leave a chapter that already had a good
@@ -5146,6 +5169,10 @@ def _step_text(live: dict) -> str | None:
         return None
     if live.get("stage") == "checking":
         return "checking the translation"
+    if live.get("stage") == "polishing":
+        return "smoothing stiff lines"
+    if live.get("stage") == "remembering":
+        return "noting the story for the next chapter"
     if live.get("stage") == "meaning":
         return "comparing it with the Korean"
     parts = []

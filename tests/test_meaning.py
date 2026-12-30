@@ -98,6 +98,7 @@ def translate(tmp_path, monkeypatch, answer, on=True):
     prose = "He opened the door."
     cfg = Config()
     cfg.translation.meaning_check, cfg.translation.deep_check = on, "off"
+    cfg.translation.polish = cfg.translation.story_memory = False  # tests/test_story_memory.py
     cfg.paths.output_dir, cfg.paths.audit_dir = tmp_path / "chapters", tmp_path / "audit"
     cfg.paths.glossary_pending = tmp_path / "pending.json"
     monkeypatch.setattr(pipeline, "_translate_with_retry", lambda *a: (

@@ -54,6 +54,25 @@ def _paragraphs(text: str) -> list[str]:
     return [p for p in SEP_RE.split(text.strip()) if p.strip()]
 
 
+def _content_lines(text: str) -> int:
+    """How many paragraphs a chapter has, however they were laid out.
+
+    Text messages and social posts come back as block quotes with the lines kept together,
+    or with a rule drawn between posts. Counted as blocks, those read as merged or extra
+    paragraphs and sent faithful chapters to review. So a line counts wherever it sits, and
+    a rule, a code fence or an empty quote line counts for nothing.
+    """
+    return sum(1 for line in text.splitlines()
+               if re.sub(r"[\s>*_~`#=\-—–]+", "", line))
+
+
+def _structure(source: Chapter, translation: str, blocks: int) -> tuple[int, int]:
+    """``(source, output)`` paragraph counts, by whichever way of counting agrees best."""
+    by_block = (source.metrics.paragraph_count, blocks)
+    by_line = (_content_lines(source.text), _content_lines(translation))
+    return min(by_block, by_line, key=lambda c: abs(c[0] - c[1]) / max(1, c[0]))
+
+
 def _nonspace_len(text: str) -> int:
     return len(re.sub(r"\s", "", text))
 
@@ -385,10 +404,11 @@ def validate_translation(
 
     # 1. Paragraph-count check (structural). Tolerance scales with chapter length so
     #    minor formatting merges don't flag, but a missing scene still does.
-    para_tol = max(cfg.paragraph_tolerance, round(src.paragraph_count * cfg.paragraph_tolerance_pct))
-    if abs(out_para_count - src.paragraph_count) > para_tol:
+    src_count, out_count = _structure(chapter, translation, out_para_count)
+    para_tol = max(cfg.paragraph_tolerance, round(src_count * cfg.paragraph_tolerance_pct))
+    if abs(out_count - src_count) > para_tol:
         failures.append(
-            f"paragraph count {out_para_count} vs source {src.paragraph_count} "
+            f"paragraph count {out_count} vs source {src_count} "
             f"(tolerance {para_tol})"
         )
 

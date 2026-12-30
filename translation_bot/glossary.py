@@ -10,6 +10,7 @@ a misclassified name or wrong romanization can't silently propagate everywhere.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -210,6 +211,30 @@ def format_names(entries: list[GlossaryEntry]) -> str:
             continue
         lines.append(f"- {e.english} ({e.type})" + _profile_hint(e) + (f" — {e.note}" if e.note else ""))
     return "\n".join(lines)
+
+
+def _usable_spelling(english: str) -> bool:
+    """Whether a proposed spelling is one, rather than an explanation of the term."""
+    return 0 < len(english) <= 40 and not re.search(r"[/(),;:\[\]<>]|\.\.|=", english)
+
+
+def provisional_entries(glossary: "Glossary", pending: list[dict]) -> list[GlossaryEntry]:
+    """Names earlier chapters used that nobody has approved yet, one spelling each.
+
+    New names wait in the pending queue for a person, and until then no chapter knew what
+    the last one had called anybody: an unattended run of 99 chapters gave 49 names two or
+    more spellings. The first spelling used is the one kept, because it is the one the
+    earliest chapters, and so most readers, already have. The glossary always wins.
+    """
+    chosen: dict[str, GlossaryEntry] = {}
+    for raw in pending:
+        entry = GlossaryEntry.from_dict(raw)
+        if (not entry.korean or entry.korean in chosen or entry.korean in glossary
+                or not re.search(r"[가-힣]", entry.korean) or not _usable_spelling(entry.english)):
+            continue
+        entry.pronoun = normalize_pronoun(entry.pronoun)
+        chosen[entry.korean] = entry
+    return list(chosen.values())
 
 
 # ---- pending queue ---------------------------------------------------------

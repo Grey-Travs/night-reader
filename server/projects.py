@@ -260,7 +260,7 @@ _BUNDLE_FILES = (
 # files across the library, ~21 MB against 167 MB total. It was missing, so moving a
 # novel to another device or restoring a backup silently dropped every revert point
 # it had, and "Compare previous" then reported there was nothing to compare.
-_BUNDLE_DIRS = ("chapters", "previous", "audit", "variants")
+_BUNDLE_DIRS = ("chapters", "previous", "audit", "variants", "story")
 # Page images travel only on request. A photographed novel is hundreds of megabytes,
 # so including them by default would make an ordinary library backup unusable. The
 # extracted text always travels (in ``pages.json``), so an image novel stays readable
