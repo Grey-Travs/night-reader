@@ -21,6 +21,7 @@ import { isReady } from './ready'
 // three numbers, over a tailnet link on mobile data.
 const LibraryPage = lazy(() => import('./pages/LibraryPage'))
 const TodayPage = lazy(() => import('./pages/TodayPage'))
+const NovelListPage = lazy(() => import('./pages/NovelListPage'))
 const NewNovelPage = lazy(() => import('./pages/NewNovelPage'))
 const SeriesPage = lazy(() => import('./pages/SeriesPage'))
 const SeriesDetailPage = lazy(() => import('./pages/SeriesDetailPage'))
@@ -117,6 +118,7 @@ export default function App() {
           <Route element={<AppShell status={status} setStatus={setStatus} onSetup={() => setForceSetup(true)} />}>
             <Route index element={<LibraryPage />} />
             <Route path="today" element={<TodayPage />} />
+            <Route path="novels" element={<NovelListPage />} />
             <Route path="new" element={<NewNovelPage />} />
             <Route path="series" element={<SeriesPage />} />
             <Route path="series/:sid" element={<SeriesDetailPage />} />

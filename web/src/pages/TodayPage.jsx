@@ -4,6 +4,7 @@ import { api } from '../api'
 import { clockTime } from '../activity'
 import { formatRuns } from '../posting'
 import { SkeletonRows } from '../components/ui'
+import SynopsisBox from '../components/SynopsisBox'
 
 // What there is to do, each line leading to where it is done.
 
@@ -203,7 +204,7 @@ export function MeikoPageForm({ novel, onSaved }) {
       <summary className="cursor-pointer text-xs text-accent-text">{novel.page ? 'Page written, not on meiko yet' : 'Set up its meiko page'}</summary>
       <form onSubmit={save} className="mt-2 space-y-2">
         <label className="block text-xs text-muted">Title<input className="input mt-1 w-full" value={form.title} onChange={set('title')} /></label>
-        <label className="block text-xs text-muted">Synopsis in English, for readers<textarea className="input mt-1 w-full" rows={4} value={form.synopsis} onChange={set('synopsis')} /></label>
+        <SynopsisBox novelId={novel.sid || novel.pid} value={form.synopsis} onChange={(synopsis) => setForm((f) => ({ ...f, synopsis }))} />
         <div className="flex flex-wrap items-end gap-3">
           <label className="text-xs text-muted">Free through chapter<input className="input mt-1 block w-28" inputMode="numeric" value={form.free} onChange={set('free')} /></label>
           <label className="text-xs text-muted">Coins after that<input className="input mt-1 block w-28" inputMode="numeric" value={form.coins} onChange={set('coins')} /></label>

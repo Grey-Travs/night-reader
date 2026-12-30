@@ -3352,6 +3352,12 @@ from .routes import today as _today_routes  # noqa: E402
 app.include_router(_today_routes.router)
 
 
+# Every novel with its links, chapter count, synopsis and picture: server/routes/novels.py.
+from .routes import novels as _novels_routes  # noqa: E402
+
+app.include_router(_novels_routes.router)
+
+
 # ----------------------------------------------------------------------------- translation jobs
 class TranslateRequest(BaseModel):
     indices: list[int] | None = None  # None = all Korean chapters not yet done

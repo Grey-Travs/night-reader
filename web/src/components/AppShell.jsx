@@ -12,6 +12,7 @@ import CommandPalette from './CommandPalette'
 const NAV = [
   { to: '/', end: true, icon: '📚', label: 'Library' },
   { to: '/today', icon: '☀️', label: 'Today' },
+  { to: '/novels', icon: '🔗', label: 'Novel list' },
   { to: '/series', icon: '📖', label: 'Series' },
   { to: '/posting', icon: '📤', label: 'Posting' },
   { to: '/import', icon: '📥', label: 'Import' },

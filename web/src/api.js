@@ -52,6 +52,14 @@ export const api = {
   setupLook: (url) => post('/api/setup/look', { url }),
   setupNovel: (body) => post('/api/setup', body),
   saveMeikoPage: (body) => post('/api/meiko-pages', body),
+  // Every novel with its links, chapter count, synopsis and picture (server/routes/novels.py).
+  novels: () => get('/api/novels'),
+  editNovel: (id, body) => put(`/api/novels/${id}`, body),
+  novelPictureUrl: (id, stamp) => `/api/novels/${id}/picture?v=${stamp}`,
+  setNovelPicture: (id, file) =>
+    req(`/api/novels/${id}/picture`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file }),
+  // Writes an English synopsis, from a Korean one or from the first chapters. Saves nothing.
+  writeSynopsis: (id, text = '') => post(`/api/novels/${id}/synopsis`, { text }),
   connectMeikoPage: (body) => post('/api/meiko-pages/connect', body),
   setQueueOrder: (pids) => put('/api/queue/order', { pids }),
   batchPlan: (sids) => post('/api/posting/batch/plan', { sids }),

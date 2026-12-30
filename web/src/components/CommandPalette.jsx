@@ -9,6 +9,7 @@ const STATIC = [
   { label: 'Library', sub: 'All your novels', to: '/' },
   { label: 'Today', sub: 'What there is to do', to: '/today' },
   { label: 'Add a new novel', sub: 'From a link and a synopsis', to: '/new' },
+  { label: 'Novel list', sub: 'Links, chapter counts and pictures', to: '/novels' },
   { label: 'Series', sub: 'Novels split across several documents', to: '/series' },
   { label: 'Posting', sub: 'What a publishing run would do', to: '/posting' },
   { label: 'Import', sub: 'Novels published but not in your library', to: '/import' },
