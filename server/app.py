@@ -129,7 +129,8 @@ async def _lifespan(_app: FastAPI):
     background = [asyncio.ensure_future(_keep_queue_file()),
                   asyncio.ensure_future(_resume_hands_free()),
                   asyncio.ensure_future(_hands_free_watchdog()),
-                  asyncio.ensure_future(_hosts_watch())]
+                  asyncio.ensure_future(_hosts_watch()),
+                  asyncio.ensure_future(_today_routes.keep_house())]
     keeper = keep_awake.KeepAwake(_work_pending, kernel32=keep_awake.windows_kernel32())
     keeper.start()
     backups = auto_backup.Keeper(jobs_running, remote.notify)
@@ -2638,6 +2639,7 @@ class ProjectUpdate(BaseModel):
     honorific_note: str | None = None
     archived: bool | None = None
     status: str | None = None
+    notes: str | None = None
 
 
 @app.post("/api/projects/{pid}")
@@ -3333,6 +3335,12 @@ app.include_router(_series_routes.router)
 from .routes import posting as _posting_routes  # noqa: E402
 
 app.include_router(_posting_routes.router)
+
+
+# The Today page, new chapters, setting a novel up, the queue's order: server/routes/today.py.
+from .routes import today as _today_routes  # noqa: E402
+
+app.include_router(_today_routes.router)
 
 
 # ----------------------------------------------------------------------------- translation jobs
@@ -4375,8 +4383,10 @@ def _live_queue() -> dict:
     """Every chapter in progress or waiting. Pages are left out: they go back to "not read"
     at startup by themselves, and so does what hands-free queued."""
     out = {}
-    for job in list(_jobs.values()):
-        if job.done or job.cancelled:
+    # In the order they take their turns, which the user can change.
+    for jid in list(_active_job_by_project.values()):
+        job = _jobs.get(jid)
+        if job is None or job.done or job.cancelled:
             continue
         items = [(r["index"], r["force"], r["kind"]) for r in job.resumable()]
         if (job.current is not None and job.kind not in PAGE_TASK_KINDS
@@ -5273,7 +5283,10 @@ def _activity_heard(job: Job, ev: dict) -> None:
         hands_free_chapter=ev.get("index") in job.hands_free_chapters,
         cancelled=job.cancelled)
     if notice:
-        remote.notify(*notice)
+        link = _today_routes.link_for(job.pid) if kind == "done" else ""
+        if link.startswith("/posting"):
+            notice = (notice[0], f"{notice[1]} Ready to post.")
+        remote.notify(*notice, **({"link": link} if link else {}))
 
 
 @app.get("/api/activity")
@@ -5290,6 +5303,10 @@ class ActivitySettings(BaseModel):
     popup_style: str | None = None
     hold_on_low_memory: bool | None = None
     low_memory_mb: int | None = None
+    new_chapters: str | None = None
+    auto_archive: bool | None = None
+    morning_summary: bool | None = None
+    morning_hour: int | None = None
 
 
 @app.put("/api/activity/settings")

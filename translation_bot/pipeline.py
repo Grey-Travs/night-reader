@@ -555,7 +555,12 @@ def _context_for(chapter: Chapter, previous: Callable[[], list[Previous]] | None
                  hooks: StreamHooks | None = None) -> StoryContext:
     if previous is None or not cfg.translation.story_memory:
         return StoryContext()
-    return story_before(previous(), translator, glossary, state, chapter.index, hooks)
+    context = story_before(previous(), translator, glossary, state, chapter.index, hooks)
+    if not context.so_far and not context.cast:
+        # A novel's first chapters start from its synopsis, kept as "chapter 0".
+        premise = story_mod.load_memory(cfg.paths.state_file.parent, 0) or {}
+        context.so_far, context.cast = premise.get("so_far", ""), premise.get("cast") or []
+    return context
 
 
 def process_chapter(

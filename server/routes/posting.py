@@ -446,9 +446,45 @@ def posting_progress(body: ProgressReport) -> dict:
     """
     core.require_series(body.sid)
     try:
-        return posting.record_progress(body.sid, body.target_id, body.token, body.event)
+        out = posting.record_progress(body.sid, body.target_id, body.token, body.event)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if (body.event or {}).get("kind") == "finished" and out["run"].get("state") == "done":
+        from .today import archive_posted
+        archive_posted(body.sid, body.target_id)
+    return out
+
+
+class Batch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sids: list[str] = Field(default_factory=list)
+    post_state: str = "public"
+
+
+@router.post("/api/posting/batch/plan")
+async def posting_batch_plan(body: Batch) -> dict:
+    """What posting these novels one after another would do. Writes nothing."""
+    return {"novels": await run_in_threadpool(posting.batch_plan, body.sids)}
+
+
+@router.post("/api/posting/batch")
+async def posting_batch(body: Batch) -> dict:
+    try:
+        return await run_in_threadpool(
+            lambda: posting.request_batch(body.sids, post_state=body.post_state))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+class NextPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str
+
+
+@router.post("/api/posting/next")
+def posting_next(body: NextPage) -> dict:
+    """Where an idle meiko tab should go to carry a batch on, if anywhere."""
+    return {"url": posting.next_page(body.token)}
 
 
 

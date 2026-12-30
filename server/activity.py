@@ -47,8 +47,15 @@ DEFAULTS = {
     "popup_style": "box",
     "hold_on_low_memory": False,  # an option, so off until the user turns it on
     "low_memory_mb": 500,
+    # Chapters added to the Google Docs (server/new_chapters.py): "auto" translates them,
+    # "ask" only says they are there, "off" never looks by itself.
+    "new_chapters": "auto",
+    "auto_archive": True,         # put a part away once all of it is posted
+    "morning_summary": True,      # what finished, what is ready and what needs a person
+    "morning_hour": 8,
 }
-CHOICES = {"popup_style": ("box", "corner")}
+CHOICES = {"popup_style": ("box", "corner"), "new_chapters": ("auto", "ask", "off"),
+           "morning_hour": tuple(range(24))}
 LOW_MEMORY_RANGE = (100, 16000)
 # Once holding for memory, carry on only with this much more than the threshold free, or
 # a chapter starting (and its process taking memory) would put it straight back.

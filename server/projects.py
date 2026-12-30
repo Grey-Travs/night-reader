@@ -47,7 +47,7 @@ DEFAULT_STATUS = "ongoing"
 # ``archived`` is a bool: an archived novel is hidden from the main library shelf but
 # otherwise behaves normally (still translates, reads, exports).
 EDITABLE_FIELDS = {"name", "style_note", "instructions", "honorific_note", "archived",
-                   "status"}
+                   "status", "notes"}
 
 _DOC_ID_RE = re.compile(r"/d/([a-zA-Z0-9_-]{20,})")
 _BARE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{20,}$")

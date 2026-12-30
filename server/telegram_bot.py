@@ -781,7 +781,7 @@ class Runner:
     def stopped(self) -> bool:
         return self._stop.is_set()
 
-    def sink(self, title: str, body: str) -> None:
+    def sink(self, title: str, body: str, link: str = "") -> None:
         """The notices ntfy gets, to the paired chat too. Queued, so it never blocks."""
         settings = load_settings()
         if settings.get("paired") and settings.get("notify", True):

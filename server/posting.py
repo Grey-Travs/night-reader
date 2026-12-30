@@ -250,7 +250,11 @@ def audit_pricing(items: list[dict], site: dict) -> list[dict]:
             problems.append(f"is {state} on the site, so readers cannot see it")
         if problems:
             out.append({"title": item["title"], "global": item["global"],
-                        "problems": problems})
+                        "problems": problems,
+                        # What it should cost, for the extension's "Fix prices". None when
+                        # the price is right and something else is wrong.
+                        "should_be": (item["coins"] if item["paid"] else 0)
+                        if any("coins" in p for p in problems) else None})
     return out
 
 
@@ -596,6 +600,8 @@ def availability(sid: str, target_id: str | None = None, *,
         "numbered": False,
         "ready": 0,
         "ready_numbers": [],
+        # Side stories have no chapter number, so they are counted apart.
+        "side_ready": 0,
         "unfinished": 0,
         "low_confidence": 0,
         "site": {
@@ -621,11 +627,12 @@ def availability(sid: str, target_id: str | None = None, *,
 
     states: dict[str, dict] = {}
     files: dict[str, set[int]] = {}
-    for row in series_mod.reading_order(series, mapping):
+    rows = series_mod.reading_order(series, mapping)
+    ordinals = _side_ordinals(rows)
+    for row in rows:
         number = row.get("global")
-        # Side stories are never swept into a run by number (see plan_run), so they are
-        # not "ready" in the sense this page means.
-        if row.get("kind") == "side" or number is None:
+        side = row.get("kind") == "side"
+        if number is None and not side:
             continue
         pid, index = row["project_id"], row["index"]
         if pid not in states:
@@ -636,7 +643,7 @@ def availability(sid: str, target_id: str | None = None, *,
                 cfg = pj.project_config(Config(), project)
                 states[pid] = State.load(cfg.paths.state_file).chapters or {}
                 files[pid] = _chapter_indexes(cfg.paths.output_dir)
-        key = site_title_key(chapter_title(row, adapter, None, naming))
+        key = site_title_key(chapter_title(row, adapter, ordinals.get((pid, index)), naming))
         if key in on_site or key in posted:
             continue
         status = (states[pid].get(str(index)) or {}).get("status") or "pending"
@@ -647,15 +654,51 @@ def availability(sid: str, target_id: str | None = None, *,
         if row.get("confidence") == "low":
             out["low_confidence"] += 1
             continue
-        out["ready_numbers"].append(number)
+        if side:
+            out["side_ready"] += 1
+        else:
+            out["ready_numbers"].append(number)
 
     # A reading that can't be believed blocks every chapter in plan_run, so nothing is
     # ready here either -- the page says why instead of showing a count.
     if not trusted:
         out["ready_numbers"] = []
+        out["side_ready"] = 0
     out["ready_numbers"].sort()
     out["ready"] = len(out["ready_numbers"])
     return out
+
+
+def parts_all_posted(sid: str, target_id: str | None = None, *,
+                     adapter_name: str = "meiko") -> set[str]:
+    """The documents of a series with nothing left to translate or post.
+
+    Every readable chapter has to be on the site or in the ledger by name. A site reading
+    that can't be believed proves nothing, so then the answer is none. Nor does a name two
+    chapters share, or a part with tabs that have no number yet: those parts stay out.
+    """
+    series, target = _resolve_target(sid, target_id)
+    site = load_site(sid, target["id"])
+    mapping = series_mod.load_mapping(sid)
+    if not mapping or not site.get("trusted", True):
+        return set()
+    adapter = load_adapter(adapter_name)
+    naming = learn_naming(site["titles"], (adapter.get("site") or {}).get("title_template"))
+    up = {site_title_key(t) for t in site["titles"]} | {
+        site_title_key(e.get("title")) for e in load_ledger(sid, target["id"]).get("entries", [])
+        if e.get("status") == "posted"}
+    rows = series_mod.reading_order(series, mapping)
+    ordinals = _side_ordinals(rows)
+    names: dict[str, list[str]] = {}
+    for row in rows:
+        pid = row["project_id"]
+        title = chapter_title(row, adapter, ordinals.get((pid, row["index"])), naming)
+        names.setdefault(site_title_key(title), []).append(pid)
+    left = {pid for key, pids in names.items() if key not in up or len(pids) > 1 for pid in pids}
+    for pid, member in (mapping.get("members") or {}).items():
+        if len(member.get("rows") or []) < int((pj.get_project(pid) or {}).get("chapter_count") or 0):
+            left.add(pid)
+    return {pid for pids in names.values() for pid in pids} - left
 
 
 def chapter_payload(sid: str, project_id: str, index: int,
@@ -1292,7 +1335,7 @@ def run_view(run: dict | None) -> dict | None:
     """
     if run is None:
         return None
-    return {k: v for k, v in run.items() if k != "claimed_by"} | {"stalled": _stale(run)}
+    return {k: v for k, v in run.items() if k not in ("claimed_by", "offered_to")} | {"stalled": _stale(run)}
 
 
 def load_run(sid: str, target_id: str) -> dict | None:
@@ -1418,6 +1461,113 @@ def request_run(sid: str, target_id: str | None = None, *, options: dict | None 
     return run_view(run)
 
 
+# ---- several novels, one after another ---------------------------------------------------
+#
+# A batch is ordinary runs that share an id. Each is claimed, priced and stopped exactly as
+# it would be alone; the only new thing is that a browser tab is told which page to go to
+# next. One failure calls off the rest: an expired session or a refused chapter would only
+# fail again on the next novel.
+
+OFFER_SECONDS = 90  # how long one tab has to reach the page it was sent to
+
+
+def batch_plan(sids: list[str]) -> list[dict]:
+    """What a batch would post, novel by novel, and why any of them can't be. Writes nothing."""
+    out = []
+    for sid in dict.fromkeys(sids):
+        row = {"sid": sid, "name": (series_mod.get_series(sid) or {}).get("name") or "", "count": 0,
+               "free": 0, "paid": 0, "coins": 0, "first": "", "last": "", "problem": ""}
+        try:
+            _series, target = _resolve_target(sid, None)
+            row["target_id"] = target["id"]
+            plan = plan_run(sid, target["id"])
+            queue = eligible_items(plan, {})
+            row.update(count=len(queue), free=sum(not i["paid"] for i in queue),
+                       paid=sum(bool(i["paid"]) for i in queue),
+                       coins=int(target.get("coin_price") or 0))
+            if queue:
+                row.update(first=queue[0]["title"], last=queue[-1]["title"])
+                check_pricing(target, queue)
+            else:
+                row["problem"] = (plan["site"]["why"] and
+                                  "Open it on meiko first, so its chapter list can be read."
+                                  ) or "Nothing is ready to post."
+            if _live(load_run(sid, target["id"])):
+                row["problem"] = "It is already being posted."
+        except ValueError as exc:
+            row["problem"] = str(exc)
+        out.append(row)
+    return out
+
+
+def request_batch(sids: list[str], *, post_state: str = "public") -> dict:
+    """Queue a run for each of these novels, to go one after another.
+
+    All or nothing: every novel is planned and priced before the first run is written, so a
+    batch never starts with one that is known to be wrong.
+    """
+    rows = batch_plan(sids)
+    if not rows:
+        raise ValueError("Pick at least one novel.")
+    bad = [f"{r['name'] or r['sid']}: {r['problem']}" for r in rows if r["problem"]]
+    if bad:
+        raise ValueError(" ".join(bad))
+    batch = uuid.uuid4().hex[:12]
+    for order, row in enumerate(rows):
+        request_run(row["sid"], row["target_id"], options={"post_state": post_state})
+        run = load_run(row["sid"], row["target_id"])
+        run.update(batch=batch, batch_order=order)
+        _write_json(run_path(row["sid"], row["target_id"]), run)
+    return {"batch": batch, "novels": rows}
+
+
+def _batch_runs(batch: str | None = None) -> list[dict]:
+    """Every run belonging to a batch (or to this one), in order."""
+    runs = []
+    for series in series_mod.list_series():
+        for target in series.get("publish_targets") or []:
+            run = load_run(series["id"], target.get("id") or "")
+            if run and run.get("batch") and batch in (None, run["batch"]):
+                runs.append(run)
+    return sorted(runs, key=lambda r: (r.get("requested_at") or "", r.get("batch_order") or 0))
+
+
+def next_page(token: str) -> str | None:
+    """The meiko page a browser tab should open to carry a batch on, or None.
+
+    Offered to one tab at a time, so two open tabs don't both go. Nothing is offered while
+    any run is going: a tab part-way through a novel must not be sent elsewhere.
+    """
+    runs = _batch_runs()
+    if any(r.get("state") == "running" and _live(r) for r in runs):
+        return None
+    for run in runs:
+        if run.get("state") != "queued" or not run.get("series_url"):
+            continue
+        offered = run.get("offered_at")
+        age = _age_seconds(offered) if offered else None
+        if age is not None and age < OFFER_SECONDS and run.get("offered_to") != token:
+            return None
+        run.update(offered_at=_now(), offered_to=token)
+        _write_json(run_path(run["series_id"], run["target_id"]), run)
+        return run["series_url"]
+    return None
+
+
+def _call_off_batch(run: dict) -> int:
+    """Cancel what a stopped run's batch still had waiting. Returns how many."""
+    if not run.get("batch"):
+        return 0
+    off = 0
+    for other in _batch_runs(run["batch"]):
+        if other.get("state") == "queued" and other["id"] != run["id"]:
+            other.update(state="cancelled", finished_at=_now(),
+                         why=f"stopped because {run.get('series_name') or 'another novel'} did")
+            _write_json(run_path(other["series_id"], other["target_id"]), other)
+            off += 1
+    return off
+
+
 def _url_matches(series_url: str, tab_url: str) -> bool:
     """Whether a browser tab is on the series a run belongs to.
 
@@ -1513,6 +1663,7 @@ def record_progress(sid: str, target_id: str, token: str,
         if run.get("state") == "running":
             run["state"] = "failed"
             run["finished_at"] = run["heartbeat_at"]
+            off = _call_off_batch(run)
             # The whole point of starting a run from a phone is that nobody is at the desk
             # when it stops, so a failure that only shows in the app is one nobody sees for
             # hours. No-op until a notification address is configured.
@@ -1520,7 +1671,8 @@ def record_progress(sid: str, target_id: str, token: str,
                 f"Posting stopped: {run.get('series_name') or 'a series'}",
                 f"{(event or {}).get('title') or 'A chapter'} - "
                 f"{(event or {}).get('error') or 'unknown error'}. "
-                f"{len(progress.get('posted') or [])} posted before it stopped.")
+                f"{len(progress.get('posted') or [])} posted before it stopped."
+                + (f" {off} more novel{'' if off == 1 else 's'} called off." if off else ""))
     elif kind == "finished":
         if run.get("state") == "running":
             run["state"] = "done"
@@ -1549,6 +1701,7 @@ def cancel_run(sid: str, target_id: str | None = None) -> dict | None:
     if run.get("state") in ("queued", "running"):
         run["state"] = "cancelled"
         run["finished_at"] = _now()
+        _call_off_batch(run)
         _write_json(run_path(sid, target["id"]), run)
     return run_view(run)
 

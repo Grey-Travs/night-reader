@@ -39,6 +39,7 @@ def _no_real_app_files(monkeypatch, tmp_path):
     monkeypatch.setenv("NR_QUEUE_FILE", str(tmp_path / "queue.json"))
     monkeypatch.setenv("NR_BACKUP_SETTINGS", str(tmp_path / "backup.json"))
     monkeypatch.setenv("NR_SITE_HEALTH", str(tmp_path / "site_health.json"))
+    monkeypatch.setenv("NR_NEW_CHAPTERS", str(tmp_path / "new_chapters.json"))
 
 
 @pytest.fixture(autouse=True)

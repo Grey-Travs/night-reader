@@ -434,7 +434,7 @@ def remove_sink(sink) -> None:
         _sinks.remove(sink)
 
 
-def notify(title: str, body: str = "") -> bool:
+def notify(title: str, body: str = "", link: str = "") -> bool:
     """Push a short message to whatever the user has pointed this at.
 
     The point of starting a run remotely is that nobody is at the desk when it stops, so a
@@ -443,10 +443,16 @@ def notify(title: str, body: str = "") -> bool:
     Fire-and-forget on a daemon thread: this is called from the endpoint the extension
     reports to, and a slow or unreachable push service must not hold up recording that a
     chapter went out. Returns whether it was attempted, not whether it arrived.
+
+    ``link`` is a page of the app ("/posting?sid=…") the notice is about; the pop-up on this
+    PC offers to open it.
     """
     for sink in list(_sinks):
         try:
-            sink(title, body)
+            if link:
+                sink(title, body, link)
+            else:
+                sink(title, body)
         except Exception:  # noqa: BLE001 — one broken channel never stops the others
             pass
     url = load()["notify_url"]

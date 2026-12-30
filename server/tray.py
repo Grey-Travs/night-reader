@@ -176,20 +176,23 @@ def _log(message: str) -> None:
         pass
 
 
-def show_box(title: str, text: str, *, warning: bool = False) -> None:
+def show_box(title: str, text: str, *, warning: bool = False, ask: bool = False) -> bool:
     """A box in the middle of the screen, above every other window, that stays until OK.
 
     Blocks its thread until then, so it is only ever called from ``Popups``' own thread.
     Windows may refuse to hand it the keyboard while you type elsewhere, but it is still
     drawn on top; a game in exclusive full screen can still cover it.
+
+    With ``ask`` it has Yes and No instead of OK. Returns whether Yes was pressed.
     """
     import ctypes
 
-    MB_OK, MB_ICONWARNING, MB_ICONINFORMATION = 0x0, 0x30, 0x40
+    MB_OK, MB_YESNO, MB_ICONWARNING, MB_ICONINFORMATION = 0x0, 0x4, 0x30, 0x40
+    IDYES = 6
     MB_SYSTEMMODAL, MB_SETFOREGROUND, MB_TOPMOST = 0x1000, 0x10000, 0x40000
-    flags = (MB_OK | (MB_ICONWARNING if warning else MB_ICONINFORMATION)
+    flags = ((MB_YESNO if ask else MB_OK) | (MB_ICONWARNING if warning else MB_ICONINFORMATION)
              | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST)
-    ctypes.windll.user32.MessageBoxW(None, text, title, flags)
+    return ctypes.windll.user32.MessageBoxW(None, text, title, flags) == IDYES
 
 
 def combine(items: list[tuple[str, str]]) -> tuple[str, str, bool]:
@@ -209,15 +212,17 @@ class Popups:
     """Boxes that wait for OK, one at a time. Notices arriving while one is open wait and
     are shown together in the next, rather than stacking ten boxes deep."""
 
-    def __init__(self, show: Callable[..., None] = show_box, gather: float = POPUP_GATHER_S):
+    def __init__(self, show: Callable[..., object] = show_box, gather: float = POPUP_GATHER_S,
+                 open_page: Callable[[str], object] | None = None):
         self._show = show
+        self._open = open_page
         self._gather = gather
         self._queue: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
-    def add(self, title: str, body: str) -> None:
-        self._queue.put((title, body))
+    def add(self, title: str, body: str, link: str = "") -> None:
+        self._queue.put((title, body, link))
         with self._lock:
             if self._thread is None:
                 # One thread for good, asleep on the queue between notices. Daemon, so it
@@ -234,9 +239,17 @@ class Popups:
                     items.append(self._queue.get_nowait())
                 except queue.Empty:
                     break
-            title, text, warning = combine(items)
+            title, text, warning = combine([(t, b) for t, b, _ in items])
+            links = {link for _, _, link in items if link} if self._open else set()
             try:
-                self._show(title, text, warning=warning)
+                if links:
+                    # One page when they are all about it; several novels share Posting.
+                    page = links.pop() if len(links) == 1 else "/posting"
+                    where = "Posting" if page.startswith("/posting") else "it"
+                    if self._show(title, f"{text}\n\nOpen {where} now?", warning=warning, ask=True):
+                        self._open(page)
+                else:
+                    self._show(title, text, warning=warning)
             except Exception as exc:  # noqa: BLE001 - one failed box must not end the pop-ups
                 _log(f"a pop-up could not be shown: {exc!r}")
 
@@ -265,7 +278,8 @@ class Tray:
         self._shown: tuple[str, str | None] | None = None
         self._lines: list[str] = menu_lines(None)
         self._quit = threading.Event()
-        self._popups = Popups()
+        self._popups = Popups(
+            open_page=lambda page: self._open_url(self.url.rstrip("/") + page))
 
     def open(self, *_) -> None:
         self._open_url(self.url)
@@ -355,7 +369,7 @@ class Tray:
         while not self._quit.wait(REFRESH_S):
             self.refresh(snapshot())
 
-    def toast(self, title: str, body: str) -> None:
+    def toast(self, title: str, body: str, link: str = "") -> None:
         """A notice from remote.notify, on any thread: popped up unless that is off."""
         try:
             from server import activity
@@ -363,9 +377,9 @@ class Tray:
                 return
         except Exception:  # noqa: BLE001
             return
-        self.pop_up(title, body)
+        self.pop_up(title, body, link)
 
-    def pop_up(self, title: str, body: str) -> None:
+    def pop_up(self, title: str, body: str, link: str = "") -> None:
         """Show a notice in the chosen style: a box that waits for OK, or a notification
         in the corner. Never blocks the caller."""
         try:
@@ -374,8 +388,9 @@ class Tray:
         except Exception:  # noqa: BLE001
             style = "box"
         try:
-            if style == "box":
-                self._popups.add(title, body)
+            # A notice that leads somewhere is always the box: the corner one can't be pressed.
+            if style == "box" or link:
+                self._popups.add(title, body, link)
             elif self._icon is not None:
                 # Windows takes this and says nothing when Focus Assist then hides it.
                 self._icon.notify(body or title, title)

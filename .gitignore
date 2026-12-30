@@ -19,6 +19,8 @@ backup.json
 queue.json
 # Whether meiko still works as posting expects, as last seen (see server/site_health.py).
 site_health.json
+# Chapters seen in the Google Docs, and what is new (see server/new_chapters.py).
+new_chapters.json
 
 # Personal config (holds your settings; copy from config.example.toml)
 config.toml
