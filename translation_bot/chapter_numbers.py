@@ -407,6 +407,12 @@ def infer_mapping(chapters, *, start_hint: int | None = None,
 def _mark_kinds(rows: list[Row], titles: list[str], texts: list[str]) -> None:
     """Apply prologue/epilogue/side/extra classification without losing a number."""
     for row, title, text in zip(rows, titles, texts):
+        if not text.strip():
+            # An empty tab. Certain, so nobody is asked to confirm it.
+            row.kind, row.label = KIND_EXTRA, "Empty tab"
+            row.global_number = None
+            row.source, row.confidence = SRC_NONE, CONF_HIGH
+            continue
         if row.kind not in (KIND_CHAPTER, KIND_SIDE):
             continue
         kind, label = classify_kind(title, text)
@@ -444,7 +450,7 @@ def _mark_duplicates(rows: list[Row], chapters) -> None:
     for row, chapter in zip(rows, chapters):
         metrics = getattr(chapter, "metrics", None)
         digest = getattr(metrics, "content_hash", None)
-        if not digest:
+        if not digest or not (getattr(chapter, "text", "") or "").strip():
             continue
         if digest in seen:
             row.kind = KIND_DUPLICATE

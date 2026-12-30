@@ -136,6 +136,22 @@ def _collect_child_paragraphs(tab: dict) -> list[str]:
     return paragraphs
 
 
+def without_blank_tail(chapters: list[Chapter]) -> list[Chapter]:
+    """The chapters without the empty tabs at the END of the document.
+
+    Pasting chapters in tends to leave one spare tab behind, and it was counted as a
+    chapter: the novel never reached 100%, and the next document was numbered one too far.
+
+    Only the end. An empty tab in the middle keeps its place, because ``index`` is the tab's
+    position and every translation on disk is filed under it. A document that is empty all
+    the way through is returned as it is: that is a bad read far more often than a real one.
+    """
+    end = len(chapters)
+    while end and not any(p.strip() for p in chapters[end - 1].paragraphs):
+        end -= 1
+    return chapters[:end] if end else chapters
+
+
 def extract_chapters(document: dict, *, flatten_child_tabs: bool = True) -> list[Chapter]:
     """Turn a fetched Document into ordered chapters (one per top-level tab)."""
     tabs = document.get("tabs", [])
@@ -152,4 +168,4 @@ def extract_chapters(document: dict, *, flatten_child_tabs: bool = True) -> list
         else:
             paragraphs = _tab_body_paragraphs(tab)
         chapters.append(Chapter(index=i, title=_tab_title(tab, i), paragraphs=paragraphs))
-    return chapters
+    return without_blank_tail(chapters)

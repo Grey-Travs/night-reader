@@ -376,8 +376,8 @@ async def series_mapping(sid: str, refresh: bool = False) -> dict:
     stored = series_mod.load_mapping(sid)
     if stored and not refresh:
         auto = await run_in_threadpool(_number_new_chapters, sid, series)
-        if auto["added"]:
-            stored = series_mod.load_mapping(sid) or stored
+        # Always: a forgotten empty tab changes the rows without adding a number.
+        stored = series_mod.load_mapping(sid) or stored
         return {"series": _series_summary(series, stored), **stored,
                 "auto_numbered": auto["added"], "unnumbered": auto["waiting"]}
 

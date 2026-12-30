@@ -728,6 +728,22 @@ def test_a_new_number_already_taken_by_the_next_document_is_flagged(client):
     assert m["duplicates"] == []
 
 
+def test_a_recorded_empty_tab_does_not_block_the_chapter_later_typed_into_it(client):
+    a = _novel(client, "Spare Tab", [1, 2, 3])
+    sid = _series(client, "Spare Tab", [a])
+    path = series_mod.mapping_path(sid)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    # As it was stored when empty tabs were still counted.
+    doc["members"][a]["rows"].append({"index": 4, "global": None, "kind": "extra",
+                                      "source": "inferred", "confidence": "low", "label": "Tab 4"})
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    m = client.get(f"/api/series/{sid}/mapping").json()
+    assert [r["index"] for r in _rows(m, a)] == [1, 2, 3] and m["unnumbered"] == []
+    _write_tabs(a, [1, 2, 3, 4])
+    m = client.get(f"/api/series/{sid}/mapping").json()
+    assert m["auto_numbered"] == [4] and m["unnumbered"] == []
+
+
 def test_re_reading_still_numbers_everything(client):
     a = _novel(client, "Reread", [1, 2])
     sid = _series(client, "Reread", [a])

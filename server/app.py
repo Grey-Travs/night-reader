@@ -2881,10 +2881,14 @@ def list_chapters(pid: str, refresh: bool = False) -> dict:
     series, mapping = series_of(pid)
     mapped = series_mod.globals_by_index(mapping, pid) if series else {}
     rows = [chapter_row(ch, cfg, state, file_total, mapped.get(ch.index)) for ch in chapters]
+    # An empty tab in the middle of a document keeps its position but is not a chapter.
+    # Photo novels are left alone: there an empty box is one still waiting for its photos.
+    if project.get("source_type") != "images":
+        rows = [r for r in rows if r["status"] != "empty" or r["has_output"]]
     counts: dict[str, int] = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return {"project": project, "total": total, "chapters": rows,
+    return {"project": project, "total": len(rows), "chapters": rows,
             "counts": counts, "totals": state.totals(), "offline": offline,
             # None on every healthy novel. Never computed for an offline copy: that reads
             # from a cached source, so "drifted" there would be an artefact of the cache,

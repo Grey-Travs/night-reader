@@ -645,9 +645,19 @@ def number_new_chapters(series: dict, chapters_by_pid: dict[str, list]) -> dict:
         if not pid or not chapters:
             continue
         old_member = stored_members.get(pid) or {}
-        old_rows = old_member.get("rows") or []
-        old_idx = {r.get("index") for r in old_rows}
         doc_idx = {c.index for c in chapters}
+        # A tab that never had a number and is gone from the end of the document was an
+        # empty one, recorded back when those were counted. Left in, its row would make the
+        # chapter later typed into that tab look like one that had been changed.
+        stored_rows = old_member.get("rows") or []
+        old_rows = [r for r in stored_rows if r.get("index") in doc_idx or not (
+            r.get("kind") == "extra" and r.get("global") is None
+            and r.get("source") != "manual" and r.get("index") > max(doc_idx))]
+        if len(old_rows) != len(stored_rows):
+            old_member = {**old_member, "rows": old_rows}
+            members[pid] = old_member
+            extended = True
+        old_idx = {r.get("index") for r in old_rows}
         new_idx = sorted(doc_idx - old_idx)
         if not new_idx:
             continue

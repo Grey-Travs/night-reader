@@ -26,7 +26,7 @@ from pathlib import Path
 
 from translation_bot.atomic import atomic_write_text
 from translation_bot.config import Config
-from translation_bot.docs_extract import Chapter
+from translation_bot.docs_extract import Chapter, without_blank_tail
 from translation_bot.text_source import chapters_to_records, records_to_chapters
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -243,8 +243,10 @@ def _notice_ending(pid: str, chapters: list[Chapter]) -> None:
 
 
 def load_cached_source(pid: str) -> list[Chapter]:
-    """Read the cached source snapshot, if one exists (same format as text novels)."""
-    return load_text_chapters(pid)
+    """Read the cached source snapshot, if one exists (same format as text novels).
+
+    Snapshots taken before blank tabs were ignored still hold them, hence the trim."""
+    return without_blank_tail(load_text_chapters(pid))
 
 
 # ---- portable novel bundles (export / import / backup) ------------------------
