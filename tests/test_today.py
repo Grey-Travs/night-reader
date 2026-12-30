@@ -200,6 +200,27 @@ def test_moving_a_novel_first_brings_the_parts_before_it(client):
     assert list(A._active_job_by_project) == [b, c, a]
 
 
+def test_more_novels_run_at_once_when_asked_and_fall_back_when_memory_is_short(client, monkeypatch):
+    from server import activity
+    free = {"free_mb": 4000, "total_mb": 8000}
+    monkeypatch.setattr(activity, "free_memory", lambda: free)
+    for i in range(7):
+        pid = novel(f"Many{i}", 9, 0)
+        job = A._jobs[pid] = A.Job(pid, pid)
+        job.pending.extend((n, False, A.TASK_TRANSLATE) for n in range(1, 10))
+        A._active_job_by_project[pid] = pid
+
+    def going():
+        return sum(not A._must_wait_turn(A._jobs[p]) for p in A._active_job_by_project)
+    assert going() == 2
+    client.put("/api/activity/settings", json={"novels_at_once": 5})
+    assert going() == 5
+    free["free_mb"] = 600
+    assert going() == 2
+    assert client.put("/api/activity/settings", json={"novels_at_once": 40}).status_code == 400
+    assert activity.load_settings()["novels_at_once"] == 5
+
+
 # ---- posting ----------------------------------------------------------------------------
 
 def test_side_stories_are_counted_in_the_overview(client):

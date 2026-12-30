@@ -47,6 +47,7 @@ DEFAULTS = {
     "popup_style": "box",
     "hold_on_low_memory": False,  # an option, so off until the user turns it on
     "low_memory_mb": 500,
+    "novels_at_once": 2,          # translating side by side; see novels_at_once()
     # Chapters added to the Google Docs (server/new_chapters.py): "auto" translates them,
     # "ask" only says they are there, "off" never looks by itself.
     "new_chapters": "auto",
@@ -55,11 +56,15 @@ DEFAULTS = {
     "morning_hour": 8,
 }
 CHOICES = {"popup_style": ("box", "corner"), "new_chapters": ("auto", "ask", "off"),
+           "novels_at_once": (1, 2, 3, 4, 5),
            "morning_hour": tuple(range(24))}
 LOW_MEMORY_RANGE = (100, 16000)
 # Once holding for memory, carry on only with this much more than the threshold free, or
 # a chapter starting (and its process taking memory) would put it straight back.
 RELEASE_MARGIN_MB = 150
+# What has to be free beyond the threshold for more than two novels at once: enough for the
+# three extra Claudes to start together and still leave the threshold alone.
+EXTRA_NOVELS_MB = 450
 
 _DURATIONS_KEPT = 30
 _TYPICAL_OF = 15                  # the median of the last this many chapters
@@ -118,7 +123,7 @@ def update_settings(change: dict) -> dict:
                 raise ValueError(f"The memory threshold must be between {LOW_MEMORY_RANGE[0]} "
                                  f"and {LOW_MEMORY_RANGE[1]} MB.")
             if key in CHOICES and value not in CHOICES[key]:
-                raise ValueError(f"{key} must be one of {', '.join(CHOICES[key])}.")
+                raise ValueError(f"{key} must be one of {', '.join(map(str, CHOICES[key]))}.")
             current[key] = value
         doc["settings"] = current
         _write(doc)
@@ -277,6 +282,18 @@ def free_memory() -> dict | None:
         return {"free_mb": fields["MemAvailable"], "total_mb": fields["MemTotal"]}
     except Exception:  # noqa: BLE001 - a gauge that can't be read is simply not shown
         return None
+
+
+def novels_at_once(settings: dict, mem: dict | None) -> int:
+    """How many novels may translate side by side right now.
+
+    Each runs a Claude of its own, about 150 MB, and this is meant for an 8 GB PC. So more
+    than two is a wish: while memory is short the extra ones wait for their next chapter.
+    """
+    wanted = settings["novels_at_once"]
+    if wanted > 2 and mem and mem["free_mb"] < settings["low_memory_mb"] + EXTRA_NOVELS_MB:
+        return 2
+    return wanted
 
 
 def memory_low(settings: dict, mem: dict | None, *, holding: bool = False) -> bool:

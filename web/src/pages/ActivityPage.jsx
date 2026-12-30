@@ -254,6 +254,17 @@ function MemoryCard({ act, busy, save }) {
         </>
       ) : <p className="mt-1 text-sm text-hint">Free memory can't be read on this computer.</p>}
       <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        Translate
+        <select className="input px-2 py-0.5 text-sm" aria-label="Novels at once" disabled={busy === 'settings'}
+          value={settings.novels_at_once ?? 2} onChange={(e) => save({ novels_at_once: Number(e.target.value) })}>
+          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        novels at once
+      </label>
+      <p className="mt-1 text-xs text-hint">
+        One chapter each. Parts of one series still go one after another. With more than 2, the extra ones wait by themselves while memory is short.
+      </p>
+      <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
         <input type="checkbox" checked={!!settings.hold_on_low_memory} disabled={busy === 'settings'}
           onChange={(e) => save({ hold_on_low_memory: e.target.checked })} />
         Hold new chapters while free memory is below

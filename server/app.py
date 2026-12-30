@@ -3701,9 +3701,6 @@ _MAX_STRIKES = 6                 # consecutive rate-limited retries before givin
 _HOLD_RECHECK = 15.0             # sec between looks while holding for memory
 
 
-# How many novels translate side by side. Each runs a Claude of its own (about 200 MB), and
-# every novel queued used to start at once: twenty of them is more than an 8 GB PC holds.
-_NOVELS_AT_ONCE = 2
 # A job this short is someone doing a chapter or two now, so it doesn't wait behind a shelf.
 _SHORT_JOB = 3
 
@@ -3717,6 +3714,7 @@ def _must_wait_turn(job: Job) -> bool:
     """
     series_of_novel = series_mod._project_index()
     series_seen: set[str] = set()
+    at_once = activity.novels_at_once(activity.load_settings(), activity.free_memory())
     going = 0  # novels ahead that have a place, leaving out those waiting themselves
     for jid in list(_active_job_by_project.values()):
         other = _jobs.get(jid)
@@ -3725,7 +3723,7 @@ def _must_wait_turn(job: Job) -> bool:
         pending = other.snapshot_pending()
         sid = series_of_novel.get(other.pid)
         waits = bool(pending) and pending[0][2] == TASK_TRANSLATE and not pending[0][1] and (
-            sid in series_seen or (len(pending) > _SHORT_JOB and going >= _NOVELS_AT_ONCE))
+            sid in series_seen or (len(pending) > _SHORT_JOB and going >= at_once))
         if other is job:
             return waits
         going += not waits
@@ -5255,7 +5253,7 @@ def activity_snapshot(*, brief: bool = False) -> dict:
     # Novels waiting their turn have no time of their own yet, so count them in here.
     if typical and any((j["hold"] or {}).get("reason") == "turn" for j in jobs):
         left = sum(j["in_queue"] for j in jobs if not j["paused"])
-        known.append(now + typical * left / _NOVELS_AT_ONCE)
+        known.append(now + typical * left / activity.load_settings()["novels_at_once"])
     out = {
         "now": now,
         "jobs": jobs,
@@ -5312,6 +5310,7 @@ class ActivitySettings(BaseModel):
     popup_style: str | None = None
     hold_on_low_memory: bool | None = None
     low_memory_mb: int | None = None
+    novels_at_once: int | None = None
     new_chapters: str | None = None
     auto_archive: bool | None = None
     morning_summary: bool | None = None
