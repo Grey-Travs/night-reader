@@ -239,7 +239,12 @@ def audit_pricing(items: list[dict], site: dict) -> list[dict]:
         if row is None or row.get("paid") is None:
             continue
         problems = []
-        if bool(row["paid"]) != bool(item["paid"]):
+        if item["paid"] and not row["paid"] and (row.get("coins") or 0) > 1:
+            # Opened by meiko's own weekly schedule, which keeps the old price on the
+            # chapter. One posted free by mistake carries 0 or 1. Reporting it would have
+            # "Fix prices" lock a chapter readers were already given.
+            pass
+        elif bool(row["paid"]) != bool(item["paid"]):
             problems.append("is free on the site but should cost coins" if item["paid"]
                             else "costs coins on the site but should be free")
         elif item["paid"] and isinstance(row.get("coins"), int)                 and row["coins"] != item["coins"]:

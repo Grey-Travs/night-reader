@@ -887,6 +887,20 @@ def test_a_chapter_that_should_cost_coins_but_is_free_is_reported(client):
     assert "should cost coins" in problems[0]
 
 
+def test_a_chapter_the_site_opened_by_itself_is_left_alone(client):
+    """meiko frees paid chapters weekly and leaves their price on them, whatever it was then."""
+    sid = _priced(client, "Opened")
+    for coins, problems in ((55, 0), (75, 0), (1, 1)):
+        posting.write_site(sid, "t1", [
+            {"title": "Chapter 2", "paid": False, "coins": coins, "state": "public"}],
+            source="api")
+        assert len(_plan(client, sid)["audit"]) == problems, coins
+    posting.write_site(sid, "t1", [
+        {"title": "Chapter 2", "paid": False, "coins": 55, "state": "private"}], source="api")
+    (row,) = _plan(client, sid)["audit"]
+    assert row["should_be"] is None and "readers cannot see it" in row["problems"][0]
+
+
 def test_a_chapter_still_private_is_reported(client):
     sid = _priced(client, "Hidden")
     posting.write_site(sid, "t1", [
