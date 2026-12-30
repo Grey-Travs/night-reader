@@ -69,6 +69,28 @@ async function run(seq, left=99){let i=0,waits=0;
                                       ["ok", 2, 1]]
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_a_tab_left_open_across_a_reload_of_the_extension_says_so():
+    """Chrome lists an unread lastError, or a throw nobody caught, as an extension error."""
+    source = (EXT / "content.js").read_text(encoding="utf-8")
+    ask = source[source.index("function ask("):]
+    ask = ask[:ask.index("\n}\n") + 3]
+    script = ask + """
+let read = 0
+const reply = (res, err) => ({ runtime: { id: 'x', get lastError() { read++; return err },
+  sendMessage: (m, cb) => cb(res) } })
+const go = async (c) => { globalThis.chrome = c; return ask('ping').then((d) => d, (e) => e.message) }
+;(async () => console.log(JSON.stringify([await go({}), await go({ runtime: {} }),
+  await go(reply(undefined, { message: 'port closed' })), read, await go(reply({ ok: true, data: 7 }))])))()
+"""
+    out = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True)
+    old, old2, lost, read, fine = json.loads(out.stdout)
+    assert "refresh this tab" in old and old == old2
+    assert "lost contact" in lost and read == 1 and fine == 7
+    # Only where it is guarded: anywhere else it throws once the extension is reloaded.
+    assert source.count("getManifest()") == 1
+
+
 def test_the_extension_loads_the_check_before_the_code_that_uses_it():
     scripts = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))["content_scripts"][1]["js"]
     assert scripts.index("titles.js") < scripts.index("health.js") < scripts.index("content.js")

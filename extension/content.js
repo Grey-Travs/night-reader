@@ -1630,8 +1630,17 @@ function render() {
 
 function ask(kind, payload) {
   return new Promise((resolve, reject) => {
+    // Reloading the extension leaves the old copy running in any tab already open, cut off
+    // from everything. Say so, rather than fail with whatever Chrome happens to throw.
+    if (!chrome.runtime?.id) {
+      reject(new Error('the extension was updated — refresh this tab'))
+      return
+    }
     chrome.runtime.sendMessage({ kind, payload }, (res) => {
-      if (!res) return reject(new Error('the extension lost contact with Night Reader'))
+      // Reading lastError is what tells Chrome the failure was noticed. Unread, every
+      // dropped message is listed as an error on the extensions page.
+      const lost = chrome.runtime?.lastError
+      if (lost || !res) return reject(new Error('the extension lost contact with Night Reader'))
       res.ok ? resolve(res.data) : reject(new Error(res.error))
     })
   })
@@ -1863,7 +1872,8 @@ async function checkHealth() {
   const { status, problems } = verdict
   // Nothing learned (a page still loading, a site hiccup): look again in a few minutes.
   if (status === 'unknown') { healthAt = Date.now() - HEALTH_EVERY_MS + 3 * 60 * 1000; return }
-  ask('health', { status, problems, version: chrome.runtime.getManifest().version }).catch(() => {})
+  // VERSION, not a fresh look at the manifest: that throws if the extension was reloaded since the look began.
+  ask('health', { status, problems, version: VERSION }).catch(() => {})
 }
 
 /** One reading of the chapter table and of the site's own answer, for health.js to judge. */
@@ -2797,7 +2807,7 @@ function build() {
   // The version, shown right in the panel. An unpacked extension does not reload on its
   // own, so a change can look like it did nothing when really the old code is still
   // running — reading the number here settles that without opening chrome://extensions.
-  panel.querySelector('.nr-ver').textContent = `v${chrome.runtime.getManifest().version}`
+  panel.querySelector('.nr-ver').textContent = `v${VERSION}`
 
   showWriteCount()
   render()   // bring back the report that survived the reload
