@@ -23,6 +23,7 @@ describe('activity wording', () => {
     expect(jobDoing(job())).toBe('Translating ch 87')
     expect(jobDoing(job({ kind: 'ocr', current: 4 }))).toBe('Reading page 4')
     expect(jobDoing(job({ hold: { reason: 'memory' } }))).toBe('Holding: memory is low')
+    expect(jobDoing(job({ hold: { reason: 'turn' } }))).toBe('Waiting its turn')
     expect(jobDoing(job({ hold: { reason: 'paused' } }))).toBe('Paused')
     expect(jobDoing(job({ waiting: { resume_at: null } }))).toBe("Waiting for Claude's limit")
   })

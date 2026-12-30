@@ -269,6 +269,7 @@ export default function ProjectLayout() {
       } else if (e.type === 'hold') {
         setLog((l) => [...l, { kind: 'warn', text: e.reason === 'memory'
           ? 'Holding: free memory is low. It carries on by itself once there is room.'
+          : e.reason === 'turn' ? 'Waiting its turn: this starts by itself when the novels queued ahead of it finish.'
           : 'Paused. Press Continue on the Activity page to carry on.' }])
       } else if (e.type === 'released') {
         setLog((l) => [...l, { kind: 'info', text: 'Carrying on…' }])

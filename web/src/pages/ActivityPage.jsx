@@ -87,12 +87,14 @@ export default function ActivityPage() {
 
 function JobCard({ job, busy, run }) {
   const navigate = useNavigate()
-  const held = job.paused || job.hold
+  // Waiting its turn is not something Continue can end.
+  const held = job.paused || (job.hold && job.hold.reason !== 'turn')
   const chapters = isPageTask(job.kind) ? [] : job.pending
   const waitingFor = job.waiting || job.hold
   let when = ''
   if (job.paused && job.current != null && !job.hold) when = 'Pausing after this chapter.'
   else if (job.paused) when = 'Paused. Press Continue to carry on.'
+  else if (job.hold?.reason === 'turn') when = 'Starts by itself when the novels ahead of it finish.'
   else if (job.hold?.reason === 'memory') when = 'Carries on by itself once memory frees up.'
   else if (job.eta) when = `Done around ${clockTime(job.eta)}`
   return (

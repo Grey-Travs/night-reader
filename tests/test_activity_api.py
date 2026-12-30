@@ -166,6 +166,39 @@ def test_a_paused_job_waits_between_chapters_until_continue(client):
     assert seen == ["hold", "released"] and job.hold is None
 
 
+def test_a_shelf_of_novels_goes_two_at_a_time_in_the_order_queued(client):
+    jobs = [_job(_novel(client, f"N{i}"), current=None, waiting=range(1, 9)) for i in range(4)]
+    turns = lambda: [A._hold_reason(j) for j in jobs]
+    assert turns() == [None, None, "turn", "turn"]
+    jobs[0].user_paused = True                      # a paused novel gives up its place
+    assert turns() == ["paused", None, None, "turn"]
+    jobs[0].user_paused, jobs[1].done = False, True
+    assert turns()[2:] == [None, "turn"]
+
+
+def test_what_someone_is_doing_now_does_not_wait_behind_the_shelf(client):
+    for i in range(3):
+        _job(_novel(client, f"Busy{i}"), waiting=range(1, 9))
+    few = _job(_novel(client, "A chapter or two"), current=None, waiting=[7, 8])
+    again = _job(_novel(client, "Again"), current=None, waiting=[])
+    again.enqueue([(i, True, A.TASK_TRANSLATE) for i in range(1, 9)])
+    repair = _job(_novel(client, "Repair"), current=None, waiting=[])
+    repair.enqueue([(i, False, "resolve") for i in range(1, 9)])
+    assert [A._hold_reason(j) for j in (few, again, repair)] == [None, None, None]
+
+
+def test_the_next_part_of_a_series_waits_for_the_part_before_it(client):
+    one, two = _novel(client, "Long"), _novel(client, "Long 2")
+    client.post("/api/series", json={"name": "Long", "project_ids": [one, two]})
+    first, second = _job(one), _job(two, current=None, waiting=[1])
+    assert A._hold_reason(first) is None and A._hold_reason(second) == "turn"
+    # Waiting for part 1, part 2 doesn't keep a place another novel could use.
+    other = _job(_novel(client, "Other"), current=None, waiting=range(1, 9))
+    assert A._hold_reason(other) is None
+    first.done = True
+    assert A._hold_reason(second) is None
+
+
 def test_the_memory_hold_needs_room_to_spare_before_carrying_on(client, monkeypatch):
     pid = _novel(client)
     job = _job(pid)

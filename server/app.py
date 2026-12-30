@@ -3665,11 +3665,47 @@ _MAX_STRIKES = 6                 # consecutive rate-limited retries before givin
 _HOLD_RECHECK = 15.0             # sec between looks while holding for memory
 
 
+# How many novels translate side by side. Each runs a Claude of its own (about 200 MB), and
+# every novel queued used to start at once: twenty of them is more than an 8 GB PC holds.
+_NOVELS_AT_ONCE = 2
+# A job this short is someone doing a chapter or two now, so it doesn't wait behind a shelf.
+_SHORT_JOB = 3
+
+
+def _must_wait_turn(job: Job) -> bool:
+    """Whether novels queued before this one should go first.
+
+    Only for new translations: a repair, a forced re-translation or a page is asked for by
+    someone looking at it. Two documents of one series never overlap, so part 3 starts with
+    the names part 2 settled.
+    """
+    series_of_novel = series_mod._project_index()
+    series_seen: set[str] = set()
+    going = 0  # novels ahead that have a place, leaving out those waiting themselves
+    for jid in list(_active_job_by_project.values()):
+        other = _jobs.get(jid)
+        if other is None or other.done or other.cancelled or other.user_paused:
+            continue
+        pending = other.snapshot_pending()
+        sid = series_of_novel.get(other.pid)
+        waits = bool(pending) and pending[0][2] == TASK_TRANSLATE and not pending[0][1] and (
+            sid in series_seen or (len(pending) > _SHORT_JOB and going >= _NOVELS_AT_ONCE))
+        if other is job:
+            return waits
+        going += not waits
+        if sid:
+            series_seen.add(sid)
+    return False
+
+
 def _hold_reason(job: Job, *, holding: str | None = None) -> str | None:
     """Why this job should not start its next item now: ``"paused"`` by the user,
-    ``"memory"`` when the hold is switched on and memory is short, else None."""
+    ``"turn"`` while novels queued earlier go first, ``"memory"`` when that hold is
+    switched on and memory is short, else None."""
     if job.user_paused:
         return "paused"
+    if _must_wait_turn(job):
+        return "turn"
     settings = activity.load_settings()
     if activity.memory_low(settings, activity.free_memory(), holding=holding == "memory"):
         return "memory"
@@ -4036,6 +4072,9 @@ async def _run_page_item(job: Job, cfg: Config, idx: int, force: bool, kind: str
 
 async def _run_worker(job: Job, cfg: Config) -> None:
     loop = asyncio.get_running_loop()
+    # Before anything is read: a novel can wait hours for its turn, and has to start with
+    # the names as they are then, not as they were when it was queued.
+    await _wait_while_held(job)
     chapters = get_chapters(job.pid, cfg)
     total = _output_total(job.pid, chapters)  # match the on-disk chapter-NN.md pad width
     by_index = {c.index: c for c in chapters}
@@ -5167,11 +5206,15 @@ def activity_snapshot(*, brief: bool = False) -> dict:
             jobs.append(_job_activity(job, now, typical))
     report = activity.library_report(now)
     known = [j["eta"] for j in jobs if j["eta"] is not None]
+    # Novels waiting their turn have no time of their own yet, so count them in here.
+    if typical and any((j["hold"] or {}).get("reason") == "turn" for j in jobs):
+        left = sum(j["in_queue"] for j in jobs if not j["paused"])
+        known.append(now + typical * left / _NOVELS_AT_ONCE)
     out = {
         "now": now,
         "jobs": jobs,
         "queued": sum(j["in_queue"] for j in jobs),
-        # Novels translate side by side, so the whole lot is done when the slowest is.
+        # Those running go side by side, so the whole lot is done when the slowest is.
         "eta": max(known) if known else None,
         "typical_seconds": typical,
         "today": report["today"],

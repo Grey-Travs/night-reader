@@ -54,7 +54,8 @@ def _doing(job: dict) -> str:
         at = job["waiting"].get("resume_at")
         return f"waiting for Claude's limit{f' until {_clock(at)}' if at else ''}"
     if job.get("hold"):
-        return "paused" if job["hold"].get("reason") == "paused" else "holding: memory is low"
+        return {"paused": "paused", "turn": "waiting its turn"}.get(
+            job["hold"].get("reason"), "holding: memory is low")
     if job.get("current") is not None:
         noun = "page" if job.get("kind") in ("ocr", "ocr-verify") else "ch"
         return f"{noun} {job['current']}" + (" (pausing after it)" if job.get("paused") else "")

@@ -31,6 +31,7 @@ export function jobDoing(job) {
   }
   if (job.hold?.reason === 'memory') return 'Holding: memory is low'
   if (job.hold?.reason === 'paused') return 'Paused'
+  if (job.hold?.reason === 'turn') return 'Waiting its turn'
   if (job.current == null) return job.paused ? 'Paused' : 'Starting'
   const noun = isPageTask(job.kind) ? 'page' : 'ch'
   const label = TASK_LABEL[job.kind] || TASK_LABEL.translate
