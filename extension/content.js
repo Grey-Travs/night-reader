@@ -1905,7 +1905,11 @@ async function lookAtSite(adapter, pinned) {
  * had already given up. Better to leave the run for whichever tab can do it.
  */
 async function checkForWork() {
-  if (busy || !ctx.found || !ctx.resolved) return
+  if (busy) return
+  if (!ctx.found || !ctx.resolved) {
+    await goToNextNovel()
+    return
+  }
   if (await renewIfExpired()) return
   checkHealth()
   try {
@@ -1919,6 +1923,7 @@ async function checkForWork() {
     pushCatalogue()
     const { run } = await ask('claim', { url: location.href, token: TOKEN })
     if (!run) {
+      if (await goToNextNovel()) return
       setWatch(`watching · ${ctx.name}`, true)
       return
     }
@@ -1928,6 +1933,35 @@ async function checkForWork() {
     // Includes the app being down, which is ordinary: it is a desktop app the user closes.
     setWatch(e.layout ? 'chapter table unreadable — see the adapter'
       : isAuthFailure(e.message) ? 'site session expired' : 'app unreachable')
+  }
+}
+
+/** Is the person typing here, or answering something the site asked? */
+function inUse() {
+  const active = document.activeElement
+  return !!(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)))
+    || [...document.querySelectorAll('[role="dialog"], dialog[open]')].some(visible)
+}
+
+/**
+ * Carry on a run of several novels: open the next one's page. True when this tab is leaving.
+ *
+ * The app offers a page to one tab at a time, and only for novels queued together, so a tab
+ * is never moved for an ordinary run. Opening the page is all this does; the run itself is
+ * claimed there, with every guard it has on its own.
+ */
+async function goToNextNovel() {
+  if (busy || inUse()) return false
+  try {
+    const { url } = await ask('next', { token: TOKEN })
+    if (!url || !url.startsWith('https://meiko.studio/')) return false
+    // Already here: the list is still loading, and the next look will claim it.
+    if (location.href.startsWith(url)) return false
+    setWatch('opening the next novel…', true)
+    location.href = url
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -2538,6 +2572,180 @@ STOPPED: ${stopped}`)
 }
 
 
+let armedPrices = null
+
+/**
+ * Give chapters already on the site the price Night Reader has for them.
+ *
+ * The first press only lists what would change; the second, within two minutes, does it.
+ * Each chapter's own text goes back exactly as the site returned it, and whether readers
+ * can see it is left as it is.
+ */
+async function fixPrices() {
+  if (busy) return
+  busy = true
+  const done = []
+  let stopped = null
+  startLog('# Prices on the site')
+  try {
+    if (!ctx.found) throw new Error('no Night Reader series publishes to this page')
+    const pinned = uidsFromUrl()
+    await refreshChapterIndex(pinned)
+    await pushSiteList(null, { force: true })
+    const plan = await ask('plan', { sid: ctx.sid, targetId: ctx.target_id })
+    const fixes = nrPriceFixes(plan.audit, (title) => chapterFor(pinned.series_uid, title))
+    const signature = JSON.stringify([pinned.series_uid, fixes.map((f) => [f.title, f.now, f.to])])
+    if (!fixes.length) throw new Error('every price already matches Night Reader')
+    const say1 = (n) => (n ? `${n} coins` : 'free')
+    say(`\n${fixes.length} chapter(s) priced differently from Night Reader:`)
+    for (const f of fixes) say(`  ${f.title}  ${say1(f.now)} → ${say1(f.to)}`)
+    if (!armedPrices || armedPrices.signature !== signature
+        || Date.now() - armedPrices.at > 120000) {
+      armedPrices = { signature, at: Date.now() }
+      say('\nNOTHING HAS CHANGED. Press Fix prices again within two minutes to change these.')
+      say('If some are free on purpose, change "Free through chapter" in Night Reader instead.')
+      return
+    }
+    armedPrices = null
+    for (const [i, f] of fixes.entries()) {
+      if (uidsFromUrl().series_uid !== pinned.series_uid) {
+        throw new Error('the tab moved to a different novel')
+      }
+      const res = await api('GET', '/app/chapter', {
+        studio_uid: pinned.studio_uid, series_uid: pinned.series_uid,
+        uid: f.record.uid, pages: true,
+      })
+      const list = Array.isArray(res?.data) ? res.data : res?.data ? [res.data] : []
+      const full = list.find((c) => String(c?.uid || '') === String(f.record.uid))
+      if (!full || full.pages === undefined) {
+        throw new Error(`could not read "${f.title}" back, so saving it might blank it`)
+      }
+      const state = full.state || f.record.state
+      const saved = await apiSaveChapter(full, { state, coins: f.to, rawPages: full.pages })
+      const wrong = nrSettingsWrong(saved?.data, { state, coins: f.to })
+      if (wrong.length) throw new Error(`"${f.title}" was saved wrongly: ${wrong.join('; ')}`)
+      CHAPTERS.set(chapterKey(pinned.series_uid, f.title),
+        { ...f.record, paid: f.to > 0, coins: f.to })
+      done.push(f.title)
+      say(`  ✓ ${f.title}  ${say1(f.to)}`)
+      if (i < fixes.length - 1) await sleep(1200)
+    }
+    await pushSiteList(null, { force: true })
+  } catch (e) {
+    stopped = e.message
+  } finally {
+    busy = false
+  }
+  if (done.length) say(`\nChanged ${done.length} price(s).`)
+  if (stopped) say(`\nSTOPPED: ${stopped}`)
+}
+
+/** The words that say what a box is for: its label, placeholder, or the text just above it. */
+function labelOf(el) {
+  const own = [el.getAttribute('aria-label'), el.placeholder, el.getAttribute('data-placeholder'),
+    el.labels?.[0]?.textContent, el.closest('label')?.textContent].filter(Boolean).join(' ')
+  if (own.trim()) return own
+  for (let at = el, up = 0; at && up < 3; at = at.parentElement, up += 1) {
+    const before = at.previousElementSibling?.textContent?.trim()
+    if (before && before.length < 60) return before
+  }
+  return ''
+}
+
+function putText(el, text) {
+  if (el.isContentEditable) {
+    pasteHtml(el, text.split(/\n+/).map((p) => {
+      const d = document.createElement('p')
+      d.textContent = p
+      return d.outerHTML
+    }).join(''), text)
+    return
+  }
+  const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement
+  Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, text)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+/** The new novel picked in the panel, asking the app for the list the first time. */
+async function pickedNewPage() {
+  const box = panel.querySelector('.nr-newpage')
+  const { pages } = await ask('newPages', {})
+  if (!pages.length) {
+    throw new Error('no new novel is waiting for a page. Set one up in Night Reader: '
+      + 'Today → Not on meiko yet')
+  }
+  const was = box.value
+  box.replaceChildren(...pages.map((p) => new Option(p.title, p.sid)))
+  if (pages.some((p) => p.sid === was)) box.value = was
+  else if (pages.length > 1) throw new Error('pick which novel in the list, then press it again')
+  return pages.find((p) => p.sid === box.value)
+}
+
+/**
+ * Fill the site's own "new series" form, which the person has opened. Only empty boxes, and
+ * no button is ever pressed: they read it over and create the page themselves.
+ */
+async function fillNewPage() {
+  if (busy) return
+  startLog('# Filling in a new novel\'s page')
+  try {
+    const page = await pickedNewPage()
+    const open = [...document.querySelectorAll('[role="dialog"], dialog[open]')].filter(visible)
+    const root = open[open.length - 1] || document.body
+    if (open.length && /chapter/i.test(root.textContent) && !/series|novel/i.test(root.textContent)) {
+      throw new Error('that window makes a chapter, not a novel')
+    }
+    const boxes = [...root.querySelectorAll('input:not([type]), input[type="text"], textarea, '
+      + '[contenteditable="true"]')].filter((el) => visible(el) && !panel.contains(el))
+      .map((el) => ({ el, field: nrFormField(labelOf(el)) }))
+    const title = boxes.find((b) => b.field === 'title')
+    const synopsis = boxes.find((b) => b.field === 'synopsis')
+    if (!title || (!synopsis && !open.length)) {
+      throw new Error('no "new series" form is open here. Open it on the site first. If it is '
+        + 'open, press Probe page, then Copy report, and send that to Claude')
+    }
+    for (const [name, box, text] of [['title', title, page.title],
+      ['synopsis', synopsis, page.synopsis]]) {
+      if (!box) say(`  ${name}: no box found, so type it yourself`)
+      else if (!text) say(`  ${name}: nothing written in Night Reader`)
+      else if ((box.el.value ?? box.el.textContent).trim()) say(`  ${name}: already filled, left alone`)
+      else {
+        putText(box.el, text)
+        say(`  ${name}: filled in`)
+      }
+    }
+    say('\nNothing was created. Read it over, add the cover, and press the site\'s own button.')
+    say('Then open the new page and press "This is its page".')
+    say(`When chapters post: free through ${page.free_through}, then ${page.coin_price} coins.`)
+  } catch (e) {
+    say(`\nStopped: ${e.message}`)
+  }
+}
+
+/** Connect the page this tab is on to the new novel picked in the panel. */
+async function linkNewPage() {
+  if (busy) return
+  startLog('# Connecting a new novel')
+  try {
+    if (ctx.found) throw new Error(`this page already belongs to ${ctx.name}`)
+    uidsFromUrl()
+    const page = await pickedNewPage()
+    const { studio_uid, series_uid } = uidsFromUrl()
+    const name = String((await fetchSeries(studio_uid, series_uid))?.displayName || '')
+    if (nrTitleKey(name) !== nrTitleKey(page.title)) {
+      throw new Error(`this page is called "${name || 'unknown'}", not "${page.title}". Open the `
+        + 'right page, or change the title in Night Reader to match')
+    }
+    await ask('linkPage', { sid: page.sid, url: location.href.split('?')[0] })
+    say(`\n"${page.title}" now posts here: free through ${page.free_through}, then `
+      + `${page.coin_price} coins.`)
+    identify()
+  } catch (e) {
+    say(`\nStopped: ${e.message}`)
+  }
+}
+
 async function publishPosted() {
   if (busy) return
   busy = true
@@ -2675,6 +2883,14 @@ function build() {
       </label>
       <button class="nr-btn nr-go" data-act="hide">Hide range</button>
       <button class="nr-btn nr-go" data-act="drop">Delete range</button>
+      <button class="nr-btn nr-go" data-act="prices">Fix prices</button>
+    </div>
+    <div class="nr-row">
+      <label class="nr-lbl">new novel
+        <select class="nr-newpage"></select>
+      </label>
+      <button class="nr-btn" data-act="newpage">Fill the form</button>
+      <button class="nr-btn nr-go" data-act="linkpage">This is its page</button>
     </div>
     <div class="nr-row">
       <button class="nr-btn" data-act="check">Check this novel</button>
@@ -2796,6 +3012,9 @@ function build() {
       rangeAction(act === 'drop' ? 'delete' : 'hide', from, to)
     }
     if (act === 'publish') publishPosted()
+    if (act === 'prices') fixPrices()
+    if (act === 'newpage') fillNewPage()
+    if (act === 'linkpage') linkNewPage()
     if (act === 'posted') showPosted()
     if (act === 'copy') {
       navigator.clipboard.writeText(LOG.join('\n'))

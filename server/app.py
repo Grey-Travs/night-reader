@@ -1066,6 +1066,8 @@ class Settings(BaseModel):
     effort: str | None = None
     deep_check: str | None = None
     meaning_check: bool | None = None
+    story_memory: bool | None = None
+    polish: bool | None = None
     quick_look: bool | None = None
     keep_awake: bool | None = None
 
@@ -1078,6 +1080,8 @@ def get_settings() -> dict:
         "effort": cfg.anthropic.effort,
         "deep_check": cfg.translation.deep_check,
         "meaning_check": cfg.translation.meaning_check,
+        "story_memory": cfg.translation.story_memory,
+        "polish": cfg.translation.polish,
         "chunk_threshold": cfg.translation.chunk_threshold,
         "length_ratio_min": cfg.validation.length_ratio_min,
         "length_ratio_max": cfg.validation.length_ratio_max,
@@ -1128,6 +1132,10 @@ def update_settings(s: Settings) -> dict:
         text = setkey(text, "deep_check", s.deep_check, section="translation")
     if s.meaning_check is not None:
         text = setflag(text, "meaning_check", s.meaning_check, section="translation")
+    if s.story_memory is not None:
+        text = setflag(text, "story_memory", s.story_memory, section="translation")
+    if s.polish is not None:
+        text = setflag(text, "polish", s.polish, section="translation")
     if s.quick_look is not None:
         text = setflag(text, "quick_look", s.quick_look, section="phone")
     if s.keep_awake is not None:
@@ -2640,6 +2648,7 @@ class ProjectUpdate(BaseModel):
     archived: bool | None = None
     status: str | None = None
     notes: str | None = None
+    synopsis: str | None = None
 
 
 @app.post("/api/projects/{pid}")

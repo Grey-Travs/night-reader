@@ -52,6 +52,11 @@ min_hangul_fraction = 0.15
 # · always = every chapter (max safety, ~1 extra Claude call per chapter).
 meaning_check = true           # compare each finished chapter with the Korean and flag wrong meanings
 deep_check = "flagged"
+# Translate each chapter knowing the ones before it: the story so far, who is who, and how
+# the last chapter ended. One small Claude call per chapter.
+story_memory = true
+# Smooth stiff lines afterwards, with the Korean alongside. One more Claude call per chapter.
+polish = true
 
 [validation]
 length_ratio_min = 1.6          # English/Korean char ratio lower bound (below -> likely omission)

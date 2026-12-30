@@ -8,6 +8,7 @@ summary.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from datetime import datetime
 
@@ -308,13 +309,16 @@ def _unlinked_rows() -> list[dict]:
             continue
         done = sum(_translated_count(pid) for pid in series_mod.member_ids(s))
         if done:
-            rows.append({"sid": s["id"], "pid": None, "name": s.get("name") or "", "done": done})
+            first = pj.get_project(next(iter(series_mod.member_ids(s)), "")) or {}
+            rows.append({"sid": s["id"], "pid": None, "name": s.get("name") or "", "done": done,
+                         "synopsis": first.get("synopsis") or "", "page": s.get("new_page")})
     for p in pj.list_projects():
         if p["id"] in taken or p.get("archived"):
             continue
         done = _translated_count(p["id"])
         if done:
-            rows.append({"sid": None, "pid": p["id"], "name": p.get("name") or "", "done": done})
+            rows.append({"sid": None, "pid": p["id"], "name": p.get("name") or "", "done": done,
+                         "synopsis": p.get("synopsis") or "", "page": None})
     return rows
 
 
@@ -537,6 +541,7 @@ async def setup_novel_route(body: SetupNovel) -> dict:
             problems.append(f"It wasn't added to its series: {_plain(exc)}")
     names = {"names": 0, "unsure": [], "title": ""}
     if body.synopsis.strip():
+        pj.update_project(pid, synopsis=body.synopsis)
         opening = next((stripped_chapter(c).text for c in chapters if c.paragraphs), "")
         try:
             names = await run_in_threadpool(_start_names, pid, project["name"], body.synopsis,
@@ -551,6 +556,108 @@ async def setup_novel_route(body: SetupNovel) -> dict:
         queued = core._enqueue_task(pid, cfg, items)["queued"] if items else []
     return {"id": pid, "series_id": sid, "names": names["names"], "unsure": names["unsure"],
             "suggested_title": names["title"], "queued": len(queued), "problems": problems}
+
+
+# ---- a novel's page on meiko --------------------------------------------------------------
+#
+# Night Reader never makes the page. It keeps what goes on it, the extension types that into
+# the site's own form, and the person presses the site's button.
+
+class MeikoPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sid: str | None = None
+    pid: str | None = None
+    title: str
+    synopsis: str = ""
+    # Always asked, never guessed: a price is hard to take back once readers have paid.
+    free_through: int = Field(ge=0)
+    coin_price: int = Field(ge=0)
+
+
+@router.post("/api/meiko-pages")
+def save_meiko_page(body: MeikoPage) -> dict:
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(400, "The page needs a title.")
+    sid = body.sid
+    if not sid:
+        core.require_project(body.pid or "")
+        series = series_mod.series_for_project(body.pid)
+        if series is None:
+            from . import series as series_routes
+            sid = series_routes.create_series_route(series_routes.CreateSeries(
+                name=title, project_ids=[body.pid]))["id"]
+        else:
+            sid = series["id"]
+    series = core.require_series(sid)
+    if any(t.get("series_url") for t in series.get("publish_targets") or []):
+        raise HTTPException(409, "This novel already has a page on meiko.")
+    series["new_page"] = {"title": title, "synopsis": body.synopsis.strip(),
+                          "free_through": body.free_through, "coin_price": body.coin_price}
+    series_mod.write_series(series)
+    return {"sid": sid, **series["new_page"]}
+
+
+@router.get("/api/meiko-pages")
+def meiko_pages() -> dict:
+    """The new novels whose page is written here and not made there yet."""
+    return {"pages": [{"sid": s["id"], **s["new_page"]} for s in series_mod.list_series()
+                      if s.get("new_page")]}
+
+
+class LinkPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    sid: str
+    url: str
+
+
+@router.post("/api/meiko-pages/link")
+def link_meiko_page(body: LinkPage) -> dict:
+    series = core.require_series(body.sid)
+    page = series.get("new_page")
+    if not page:
+        raise HTTPException(409, "This novel isn't waiting for a page.")
+    found = re.match(r"https://meiko\.studio/page/[^/?#]+/series/[^/?#]+", body.url)
+    if not found:
+        raise HTTPException(400, "That isn't a novel's page on meiko.")
+    url = found[0] + "/"
+    for other in series_mod.list_series():
+        if any(posting._url_matches(t["series_url"], url)
+               for t in other.get("publish_targets") or [] if t.get("series_url")):
+            raise HTTPException(409, f"That page already belongs to {other.get('name')}.")
+    series["publish_targets"] = [{"id": "t1", "site": "meiko", "series_url": url,
+                                  "free_through": page["free_through"],
+                                  "coin_price": page["coin_price"]}]
+    series.pop("new_page")
+    series_mod.write_series(series)
+    return {"sid": body.sid, "series_url": url}
+
+
+# ---- who is who --------------------------------------------------------------------------
+
+@router.get("/api/projects/{pid}/cast")
+def cast(pid: str) -> dict:
+    """The newest story notes: who the characters are and what has happened so far."""
+    core.require_project(pid)
+    folder = pj.PROJECTS_DIR / pid
+    numbers = sorted((int(p.stem) for p in (folder / "story").glob("*.json") if p.stem.isdigit()),
+                     reverse=True)
+    for index in numbers:
+        notes = story_mod.load_memory(folder, index)
+        if notes:
+            glossary = Glossary.load(_glossary_file(pid))
+            settled = {e.korean: e for e in glossary.entries() if e.korean}
+            rows = []
+            for c in notes.get("cast") or []:
+                e = settled.get(c.get("korean") or "")
+                rows.append({**c, "english": e.english if e else c["english"],
+                             "pronoun": (e.pronoun if e else "") or c.get("pronoun") or ""})
+            return {"chapter": index, "so_far": notes.get("so_far") or "", "cast": rows}
+    return {"chapter": None, "so_far": "", "cast": []}
+
+
+def _glossary_file(pid: str):
+    return pj.project_config(core.load_global_config(), core.require_project(pid)).paths.glossary_json
 
 
 def _plain(exc: Exception) -> str:

@@ -83,6 +83,11 @@ const HANDLERS = {
   // of the app's CORS list. Calling any of them from the content script would force that
   // list open.
   claim: ({ url, token }) => post('/api/posting/claim', { url, token }),
+  // Where to go next when several novels were queued in one press.
+  next: ({ token }) => post('/api/posting/next', { token }),
+  // New novels whose meiko page is still to be made, and saying which page became theirs.
+  newPages: () => call('/api/meiko-pages'),
+  linkPage: ({ sid, url }) => post('/api/meiko-pages/link', { sid, url }),
   progress: ({ sid, targetId = 'default', token, event }) => post('/api/posting/progress', {
     sid, target_id: targetId, token, event,
   }),

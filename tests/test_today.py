@@ -305,3 +305,51 @@ def test_notes_are_kept_and_shown(client):
     assert client.get("/api/today").json()["notes"][0]["notes"] == "posts on Fridays"
     client.post(f"/api/projects/{pid}", json={"notes": ""})
     assert client.get("/api/today").json()["notes"] == []
+
+
+# ---- a new novel's page on meiko ---------------------------------------------------------
+
+def test_a_new_page_needs_its_price_and_links_to_the_real_one(client):
+    pid = novel("Fresh", 1, 1)
+    body = {"pid": pid, "title": "Fresh", "synopsis": "Words."}
+    assert client.post("/api/meiko-pages", json=body).status_code == 422
+    sid = client.post("/api/meiko-pages", json={**body, "free_through": 5, "coin_price": 55}).json()["sid"]
+    assert client.get("/api/meiko-pages").json()["pages"][0]["title"] == "Fresh"
+    link = "https://meiko.studio/page/x/series/new"
+    assert client.post("/api/meiko-pages/link", json={"sid": sid, "url": "https://evil.test/page/x/series/new"}).status_code == 400
+    assert client.post("/api/meiko-pages/link", json={"sid": sid, "url": link + "?tab=1"}).status_code == 200
+    target = series_mod.get_series(sid)["publish_targets"][0]
+    assert (target["series_url"], target["free_through"], target["coin_price"]) == (link + "/", 5, 55)
+    assert client.get("/api/meiko-pages").json()["pages"] == []
+
+
+def test_the_character_sheet_uses_the_settled_spelling(client):
+    pid = novel("Cast", 1, 1)
+    d = pj.PROJECTS_DIR / pid
+    story.save_memory(d, 1, {"so_far": "x", "cast": [
+        {"korean": "제오", "english": "Jeo", "pronoun": "she", "relations": "", "register": ""}]})
+    g = Glossary.load(d / "glossary.json")
+    from translation_bot.glossary import GlossaryEntry
+    g.add(GlossaryEntry(korean="제오", english="Zeo", type="name", pronoun="he"))
+    g.save(d / "glossary.json", d / "glossary.md")
+    got = client.get(f"/api/projects/{pid}/cast").json()
+    assert (got["chapter"], got["cast"][0]["english"], got["cast"][0]["pronoun"]) == (1, "Zeo", "he")
+
+
+def test_the_extension_picks_the_right_boxes_and_only_wrong_prices():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not shutil.which("node"):
+        pytest.skip("needs Node")
+    ext = Path(A.__file__).resolve().parent.parent / "extension" / "newpage.js"
+    out = subprocess.run(["node", "-e", """
+      const { nrFormField: f, nrPriceFixes: p } = require(process.argv[1])
+      const site = { a: { paid: 0, coins: 1 }, b: { paid: 1, coins: 55 }, c: { paid: 1, coins: 5 } }
+      const audit = [['a', 55], ['b', 55], ['c', 0], ['gone', 55], ['a', null]]
+        .map(([title, should_be]) => ({ title, should_be }))
+      console.log(JSON.stringify([
+        ['Series Title', 'Description', 'Chapter name', 'Search by name', 'Author name'].map(f),
+        p(audit, (t) => site[t]).map((x) => [x.title, x.now, x.to])]))
+    """, str(ext)], capture_output=True, encoding="utf-8", check=True).stdout
+    assert json.loads(out) == [["title", "synopsis", None, None, None], [["a", 0, 55], ["c", 5, 0]]]
