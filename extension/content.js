@@ -1137,6 +1137,10 @@ function describeDialog() {
  */
 function scrapeChapterList(adapter) {
   const cl = adapter.chapter_list || {}
+  // Clicking into a novel changes the address before the table: for a moment this is still
+  // the studio's list of novels, whose second column (Comic, Manga, Novel) was being
+  // recorded as chapters.
+  if (columnIndex(cl.novels_header) !== null) return []
   const nameAt = columnIndex(cl.name_header)
   const stateAt = columnIndex(cl.state_header)
   const cell = (row, at, css) => (at === null ? null : row.cells?.[at]) || row.querySelector(css)
@@ -1389,6 +1393,40 @@ async function alreadyOnSite(pinned, title) {
     }
   }
   return chapterFor(pinned.series_uid, title) || null
+}
+
+// The novel whose list was last read this way, so an idle tab doesn't ask on every poll.
+// A run never relies on it: postBatch asks afresh.
+let readableUid = ''
+let readableAt = 0
+
+/**
+ * The chapter list from the site itself, for when the table on the page shows none: a new
+ * novel, or one whose first chapters went up without the page redrawing.
+ *
+ * [] means the site says there are none. null means it could not be told, which must
+ * never be taken for none.
+ */
+async function chaptersFromSite(pinned) {
+  const tab = new URLSearchParams(location.search).get('tab')
+  if (!/\/series\/[^/]+\/?$/.test(location.pathname) || (tab && tab !== 'chapters')) return null
+  const res = await api('GET', '/app/chapter', { ...pinned, userid: observedParam('userid') })
+  if (nrNothingPosted(res?.data)) return []
+  const rows = (Array.isArray(res?.data) ? res.data : [])
+    .filter((r) => recordKind(r) === 'chapter' && r.displayName
+      && String(r.series_uid || '') === pinned.series_uid)
+    .map(toSiteRow)
+  return rows.length ? rows : null
+}
+
+/** Whether an idle tab could take a run here although the table shows no chapters. */
+async function canStartHere() {
+  const pinned = uidsFromUrl()
+  if (readableUid === pinned.series_uid && Date.now() - readableAt < 5 * 60 * 1000) return true
+  const rows = await chaptersFromSite(pinned).catch(() => null)
+  readableUid = rows ? pinned.series_uid : ''
+  readableAt = Date.now()
+  return !!rows
 }
 
 /** The site's chapter record as Night Reader wants it. */
@@ -1916,7 +1954,8 @@ async function checkForWork() {
     const rows = scrapeChapterList(await adapterOnce())
     pushSiteList(rows)
     const titles = rows.map((r) => r.title)
-    if (!titles.length) {
+    // A new novel has no list to read, and still has to be able to get its first chapter.
+    if (!titles.length && !await canStartHere()) {
       setWatch('open the chapter list to post')
       return
     }
@@ -2039,9 +2078,17 @@ function watchForRuns() {
  * goes first — it is already on the site, so the duplicate check would skip it forever and
  * leave it half-done.
  */
-function buildQueue(plan, adapter, count, upTo) {
-  const onSite = scrapeChapterList(adapter)
-  if (!onSite.length) {
+function buildQueue(plan, adapter, count, upTo, fromSite = null) {
+  const table = scrapeChapterList(adapter)
+  const onSite = table.length ? table : fromSite || []
+  if (!onSite.length && fromSite) {
+    const known = Math.max(plan.site?.count || 0,
+      plan.items.filter((i) => i.blockers.some((b) => b.startsWith('already'))).length)
+    if (!nrNothingPosted([], known)) {
+      throw new Error(`the site says this novel has no chapters, but Night Reader has ${known} `
+        + 'down as posted. Stopping rather than posting them twice.')
+    }
+  } else if (!onSite.length) {
     throw new Error('No chapter list on this page. Open the series\' own page (the one '
       + 'listing its chapters) rather than a single chapter, so the already-posted '
       + 'chapters can be read off it.')
@@ -2158,12 +2205,15 @@ async function postBatch({ count, state, upTo, run = null }) {
         sid: ctx.sid, targetId: ctx.target_id, start: want.start, end: want.end,
       }),
     ])
-    const q = buildQueue(plan, adapter, want.count, want.upTo)
+    const fromSite = scrapeChapterList(adapter).length ? null : await chaptersFromSite(pinned)
+    const q = buildQueue(plan, adapter, want.count, want.upTo, fromSite)
     // Send the app the list this run just read, so its counts stop guessing. Through the
     // same path as the idle push, so one reading does not get sent twice.
     pushSiteList(q.onSite)
 
-    say(`${q.onSite.length} already on the site, newest "${q.onSite[0].title}"`)
+    say(q.onSite.length
+      ? `${q.onSite.length} already on the site, newest "${q.onSite[0].title}"`
+      : 'nothing on the site yet, so this starts the novel')
     // The plan now knows what is on the site too, via the snapshot this pushes, so the
     // already-posted ones arrive as blocked rather than as ready-but-skipped. Counting
     // them in both places would report them twice and inflate "not finished".

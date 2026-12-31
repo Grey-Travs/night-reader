@@ -689,7 +689,7 @@ class LinkPage(BaseModel):
 
 
 @router.post("/api/meiko-pages/link")
-def link_meiko_page(body: LinkPage) -> dict:
+async def link_meiko_page(body: LinkPage) -> dict:
     series = core.require_series(body.sid)
     page = series.get("new_page")
     if not page:
@@ -707,6 +707,9 @@ def link_meiko_page(body: LinkPage) -> dict:
                                   "coin_price": page["coin_price"]}]
     series.pop("new_page")
     series_mod.write_series(series)
+    # Posting needs the chapters numbered; this keeps a numbering already settled.
+    from . import series as series_routes
+    await series_routes.series_mapping(series["id"])
     return {"sid": body.sid, "series_url": url}
 
 

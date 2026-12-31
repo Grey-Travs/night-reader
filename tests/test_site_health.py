@@ -91,6 +91,53 @@ const go = async (c) => { globalThis.chrome = c; return ask('ping').then((d) => 
     assert source.count("getManifest()") == 1
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_a_new_novel_can_get_its_first_chapter():
+    """An empty novel was refused as "No chapter list on this page", so none could be started."""
+    source = (EXT / "content.js").read_text(encoding="utf-8")
+    code = source[source.index("function buildQueue("):].split("\n}\n")[0] + "\n}\n"
+    script = """
+const fs=require('fs'),v=require('vm');const c=v.createContext({});
+for(const f of ['titles.js','health.js'])v.runInContext(fs.readFileSync(process.argv[1]+'/'+f,'utf8'),c);
+c.table=[];c.scrapeChapterList=()=>c.table;c.readPending=()=>null;
+v.runInContext(process.argv[2],c);
+const item=(n,b=[])=>({title:'Chapter '+n,global:n,blockers:b});
+const plan=(items,count=0)=>({items,site:{count},creating:[]});
+const go=(p,site)=>{try{return c.buildQueue(p,{},9,0,site).queue.map((i)=>i.title)}catch(e){return e.message}};
+const two=[item(1),item(2)];
+const out=[go(plan(two),[]),go(plan(two),null),go(plan(two,5),[]),
+  go(plan([item(1,['already posted']),item(2)]),[]),go(plan(two),[{title:'chapter 1'}])];
+c.table=[{title:'Chapter 1'}];out.push(go(plan(two),null));
+out.push([[[],0],[[],3],[null,0],[undefined,0],[{},0],[[{}],0]].map((a)=>v.runInContext('nrNothingPosted',c)(...a)));
+console.log(JSON.stringify(out));
+"""
+    out = subprocess.run(["node", "-e", script, str(EXT), code], capture_output=True,
+                         encoding="utf-8", check=True)
+    fresh, unread, known, ledger, resumed, usual, verdicts = json.loads(out.stdout)
+    assert fresh == ["Chapter 1", "Chapter 2"] and usual == resumed == ["Chapter 2"]
+    assert "No chapter list" in unread and "5 down as posted" in known and "1 down" in ledger
+    assert verdicts == [True, False, False, False, False, False]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_the_list_of_novels_is_not_read_as_chapters():
+    source = (EXT / "content.js").read_text(encoding="utf-8")
+    code = "".join(source[source.index(f"function {name}("):].split("\n}\n")[0] + "\n}\n"
+                   for name in ("scrapeChapterList", "columnIndex"))
+    script = """
+const v=require('vm');const cell=(t)=>({t});let heads=[],row=[];
+const c=v.createContext({label:(e)=>e.t,visible:()=>true,document:{querySelectorAll:(q)=>
+  q==='thead th'?heads.map(cell):[{cells:row.map(cell),querySelector:()=>null}]}});
+v.runInContext(process.argv[1],c);
+const cl={chapter_list:{name_header:'Select All Chapters',state_header:'State',novels_header:'Pinned'}};
+const go=(h,r)=>{heads=h;row=r;return c.scrapeChapterList(cl).map((x)=>x.title)};
+console.log(JSON.stringify([go(['Title','Type','Views','State','Pinned'],['A novel','Novel','1','Public','']),
+  go(['','Select All Chapters','Views','State','Paid'],['','Chapter 1','1','Public',''])]));
+"""
+    out = subprocess.run(["node", "-e", script, code], capture_output=True, encoding="utf-8", check=True)
+    assert json.loads(out.stdout) == [[], ["Chapter 1"]]
+
+
 def test_the_extension_loads_the_check_before_the_code_that_uses_it():
     scripts = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))["content_scripts"][1]["js"]
     assert scripts.index("titles.js") < scripts.index("health.js") < scripts.index("content.js")

@@ -1031,6 +1031,16 @@ def clean_row(row) -> dict | None:
             "remote_id": str(row.get("remote_id") or row.get("id") or "")}
 
 
+# The studio's list of novels has a Type column, and extensions before 0.34.0 could read it
+# as chapter names in the second after clicking into a novel. No row from there has an id.
+_TYPE_NAMES = {"comic", "manga", "manhwa", "manhua", "mangatoon", "novel"}
+
+
+def _site_rows(rows) -> list[dict]:
+    return [r for r in (clean_row(r) for r in rows or [])
+            if r and (r.get("remote_id") or r["title"].strip().casefold() not in _TYPE_NAMES)]
+
+
 def load_site(sid: str, target_id: str) -> dict:
     """The chapter names last read off the site, or an empty snapshot.
 
@@ -1067,7 +1077,7 @@ def load_site(sid: str, target_id: str) -> dict:
 
     stored = doc.get("rows")
     if isinstance(stored, list) and stored:
-        rows = [r for r in (clean_row(r) for r in stored) if r]
+        rows = _site_rows(stored)
         source = str(doc.get("source") or "")
     else:
         # A title-only file, which is every snapshot written before rows existed. Read it
@@ -1075,8 +1085,7 @@ def load_site(sid: str, target_id: str) -> dict:
         # write over the only record of what is published, and these upgrade themselves on
         # the next push anyway.
         titles = doc.get("titles")
-        rows = [r for r in (clean_row(t) for t in
-                            (titles if isinstance(titles, list) else [])) if r]
+        rows = _site_rows(titles if isinstance(titles, list) else [])
         source = "legacy"
 
     titles = [r["title"] for r in rows]
@@ -1177,7 +1186,7 @@ def write_site(sid: str, target_id: str, rows, prices: list[int] | None = None,
     """
     if mode not in ("merge", "replace"):
         raise ValueError("Write the site list either by merging or by replacing.")
-    incoming = [r for r in (clean_row(r) for r in rows or []) if r]
+    incoming = _site_rows(rows)
     if not incoming:
         raise ValueError("Empty chapter list — refusing to overwrite the last snapshot.")
 

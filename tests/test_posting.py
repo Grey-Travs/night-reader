@@ -664,6 +664,19 @@ def test_the_site_snapshot_matches_regardless_of_case(client):
     assert plan["ready"] == 0
 
 
+def test_the_type_column_of_the_novel_list_is_not_chapters(client):
+    a = _novel(client, "Typed", [1], translated=[(1, "One.\n")])
+    sid = _series(client, "Typed", [a])
+    with pytest.raises(ValueError):
+        posting.write_site(sid, "t1", ["Comic", "Novel"])
+    posting.write_site(sid, "t1", ["Novel", "Chapter 9", {"title": "Novel", "remote_id": "7"}])
+    assert sorted(posting.load_site(sid, "t1")["titles"]) == ["Chapter 9", "Novel"]
+    # Already on disk from an older extension.
+    path = posting.site_path(sid, "t1")
+    path.write_text('{"rows": [{"title": "Comic"}, {"title": "Manga"}]}', encoding="utf-8")
+    assert posting.load_site(sid, "t1")["titles"] == [] and _plan(client, sid)["ready"] == 1
+
+
 def test_planning_can_ignore_the_site(client):
     a = _novel(client, "Ignored", [1, 2], translated=[(1, "One.\n"), (2, "Two.\n")])
     sid = _series(client, "Ignored", [a])

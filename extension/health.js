@@ -51,6 +51,21 @@ function nrSiteHealth(look) {
 }
 
 /**
+ * Is this a novel with nothing posted yet, rather than a list that failed to load?
+ *
+ * Only the site's own successful answer of an empty list counts: a wrong series or an
+ * expired session comes back as an error, never as []. And if Night Reader knows of
+ * chapters already up there, the empty answer is not believed -- posting on the strength
+ * of it would put second copies on sale.
+ *
+ * @param records  the API's raw answer, unfiltered
+ * @param known    how many chapters Night Reader believes are already posted
+ */
+function nrNothingPosted(records, known = 0) {
+  return Array.isArray(records) && records.length === 0 && known === 0
+}
+
+/**
  * The verdict once the page has settled, or null if it was left meanwhile.
  *
  * Clicking into a novel changes the address about a second before the table: until then

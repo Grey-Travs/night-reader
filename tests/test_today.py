@@ -355,6 +355,7 @@ def test_a_new_page_needs_its_price_and_links_to_the_real_one(client):
     target = series_mod.get_series(sid)["publish_targets"][0]
     assert (target["series_url"], target["free_through"], target["coin_price"]) == (link + "/", 5, 55)
     assert client.get("/api/meiko-pages").json()["pages"] == []
+    assert series_mod.load_mapping(sid), "posting refuses a novel whose chapters aren't numbered"
 
 
 def test_a_novel_already_on_meiko_is_connected_not_made_again(client):

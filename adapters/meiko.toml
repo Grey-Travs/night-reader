@@ -58,6 +58,9 @@ side_title_template = "Side Stories {n}"
 row_css = "tbody tr"
 name_header = "Select All Chapters"
 state_header = "State"
+# Only the studio's list of novels has this column. Seeing it means the chapter table isn't
+# on screen yet.
+novels_header = "Pinned"
 name_css = "td:nth-child(2)"
 views_css = "td:nth-child(3)"
 state_css = "td:nth-child(4)"
