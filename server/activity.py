@@ -56,7 +56,7 @@ DEFAULTS = {
     "morning_hour": 8,
 }
 CHOICES = {"popup_style": ("box", "corner"), "new_chapters": ("auto", "ask", "off"),
-           "novels_at_once": (1, 2, 3, 4, 5),
+           "novels_at_once": (0, 1, 2, 3, 4, 5),   # 0 is Max: as many as memory has room for
            "morning_hour": tuple(range(24))}
 LOW_MEMORY_RANGE = (100, 16000)
 # Once holding for memory, carry on only with this much more than the threshold free, or
@@ -65,6 +65,12 @@ RELEASE_MARGIN_MB = 150
 # What has to be free beyond the threshold for more than two novels at once: enough for the
 # three extra Claudes to start together and still leave the threshold alone.
 EXTRA_NOVELS_MB = 450
+# Max: what each novel is counted as needing (more than the 150 MB or so it usually takes,
+# since this PC crashes when it is short), and the most it will ever run.
+MAX_NOVEL_MB = 250
+MAX_NOVELS = 10
+# A Claude started this recently has not taken all its memory yet.
+SETTLING_SECONDS = 30.0
 
 _DURATIONS_KEPT = 30
 _TYPICAL_OF = 15                  # the median of the last this many chapters
@@ -284,13 +290,23 @@ def free_memory() -> dict | None:
         return None
 
 
-def novels_at_once(settings: dict, mem: dict | None) -> int:
+def novels_at_once(settings: dict, mem: dict | None, *, running: int = 0,
+                   settling: int = 0) -> int:
     """How many novels may translate side by side right now.
 
     Each runs a Claude of its own, about 150 MB, and this is meant for an 8 GB PC. So more
     than two is a wish: while memory is short the extra ones wait for their next chapter.
+
+    On Max it is the ``running`` ones plus as many as the free memory has room for. They
+    are added because free memory already leaves them out; ``settling`` of them have only
+    just started, so what they are still to take is set aside.
     """
     wanted = settings["novels_at_once"]
+    if wanted == 0:
+        if not mem:
+            return 2
+        spare = mem["free_mb"] - settings["low_memory_mb"] - settling * MAX_NOVEL_MB
+        return max(2, min(MAX_NOVELS, running + spare // MAX_NOVEL_MB))
     if wanted > 2 and mem and mem["free_mb"] < settings["low_memory_mb"] + EXTRA_NOVELS_MB:
         return 2
     return wanted

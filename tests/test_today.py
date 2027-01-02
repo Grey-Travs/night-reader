@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -219,6 +220,49 @@ def test_more_novels_run_at_once_when_asked_and_fall_back_when_memory_is_short(c
     assert going() == 2
     assert client.put("/api/activity/settings", json={"novels_at_once": 40}).status_code == 400
     assert activity.load_settings()["novels_at_once"] == 5
+
+
+def test_max_runs_as_many_novels_as_memory_has_room_for(client, monkeypatch):
+    from server import activity
+    free = {"free_mb": 2000, "total_mb": 8000}
+    monkeypatch.setattr(activity, "free_memory", lambda: free)
+    jobs = []
+    for i in range(14):
+        pid = novel(f"Max{i}", 9, 0)
+        job = A._jobs[pid] = A.Job(pid, pid)
+        job.pending.extend((n, False, A.TASK_TRANSLATE) for n in range(1, 10))
+        A._active_job_by_project[pid] = pid
+        jobs.append(job)
+
+    def going():
+        return sum(not A._must_wait_turn(j) for j in jobs)
+    assert client.put("/api/activity/settings", json={"novels_at_once": 0}).status_code == 200
+    assert activity.load_settings()["novels_at_once"] == 0
+    assert going() == 6                      # (2000 - 500) / 250
+    # Just started, nothing taken yet: no more are let in on the strength of it.
+    for job in jobs[:6]:
+        job.current, job.item_started_at = 1, time.time()
+    assert going() == 6
+    # Settled, and using what they were counted for: still the same six, none sent back.
+    for job in jobs[:6]:
+        job.item_started_at = time.time() - 120
+    free["free_mb"] = 500
+    assert going() == 6
+    free["free_mb"] = 1000                   # they took less than that, so two more fit
+    assert going() == 8
+    free["free_mb"] = 100                    # something else took it: fewer next time round
+    assert going() == 4
+    free["free_mb"] = 7000
+    assert going() == activity.MAX_NOVELS
+    # Never none, or the queue would wait for ever; and the page can still say when.
+    for job in jobs:
+        job.current = None
+    free["free_mb"] = 50
+    assert going() == 2
+    jobs[5].hold = {"reason": "turn", "since": 0}
+    assert client.get("/api/activity").json()["at_once_now"] == 2
+    monkeypatch.setattr(activity, "free_memory", lambda: None)
+    assert going() == 2
 
 
 # ---- posting ----------------------------------------------------------------------------

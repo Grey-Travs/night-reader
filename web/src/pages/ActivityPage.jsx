@@ -289,11 +289,12 @@ function MemoryCard({ act, busy, save }) {
         <select className="input px-2 py-0.5 text-sm" aria-label="Novels at once" disabled={busy === 'settings'}
           value={settings.novels_at_once ?? 2} onChange={(e) => save({ novels_at_once: Number(e.target.value) })}>
           {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+          <option value={0}>Max</option>
         </select>
-        novels at once
+        novels at once{settings.novels_at_once === 0 && act.at_once_now ? ` (room for ${act.at_once_now} now)` : ''}
       </label>
       <p className="mt-1 text-xs text-hint">
-        One chapter each. Parts of one series still go one after another. With more than 2, the extra ones wait by themselves while memory is short.
+        One chapter each. Parts of one series still go one after another. With more than 2, the extra ones wait by themselves while memory is short. Max runs as many as free memory has room for, up to 10.
       </p>
       <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
         <input type="checkbox" checked={!!settings.hold_on_low_memory} disabled={busy === 'settings'}

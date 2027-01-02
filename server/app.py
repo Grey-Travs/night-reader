@@ -3836,6 +3836,17 @@ _HOLD_RECHECK = 15.0             # sec between looks while holding for memory
 _SHORT_JOB = 3
 
 
+def _novels_at_once() -> int:
+    """How many novels may translate side by side right now, never less than one."""
+    started = [other.item_started_at for jid in list(_active_job_by_project.values())
+               if (other := _jobs.get(jid)) is not None and not other.done
+               and other.current is not None]
+    now = time.time()
+    return activity.novels_at_once(
+        activity.load_settings(), activity.free_memory(), running=len(started),
+        settling=sum(1 for t in started if t and now - t < activity.SETTLING_SECONDS))
+
+
 def _must_wait_turn(job: Job) -> bool:
     """Whether novels queued before this one should go first.
 
@@ -3845,7 +3856,7 @@ def _must_wait_turn(job: Job) -> bool:
     """
     series_of_novel = series_mod._project_index()
     series_seen: set[str] = set()
-    at_once = activity.novels_at_once(activity.load_settings(), activity.free_memory())
+    at_once = _novels_at_once()
     going = 0  # novels ahead that have a place, leaving out those waiting themselves
     for jid in list(_active_job_by_project.values()):
         other = _jobs.get(jid)
@@ -5393,7 +5404,7 @@ def activity_snapshot(*, brief: bool = False) -> dict:
     # Novels waiting their turn have no time of their own yet, so count them in here.
     if typical and any((j["hold"] or {}).get("reason") == "turn" for j in jobs):
         left = sum(j["in_queue"] for j in jobs if not j["paused"])
-        known.append(now + typical * left / activity.load_settings()["novels_at_once"])
+        known.append(now + typical * left / _novels_at_once())
     out = {
         "now": now,
         "jobs": jobs,
@@ -5407,6 +5418,7 @@ def activity_snapshot(*, brief: bool = False) -> dict:
         "failed_count": len(report["failed"]),
         "last_failed_at": report["last_failed_at"],
         "memory": activity.memory_state(settings),
+        "at_once_now": _novels_at_once(),
         "settings": settings,
     }
     if not brief:

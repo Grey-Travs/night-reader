@@ -94,6 +94,18 @@ describe('ActivityPage', () => {
     await waitFor(() => expect(api.activitySettings).toHaveBeenCalledWith({ notify_failed: false }))
     expect(screen.getByText('2.8 GB free of 7.8 GB')).toBeTruthy()
   })
+
+  it('can translate as many novels at once as memory has room for', async () => {
+    api.activity.mockResolvedValue(snapshot({ at_once_now: 7 }))
+    page()
+    const pick = await screen.findByLabelText('Novels at once')
+    expect(screen.queryByText(/room for 7 now/)).toBeNull()
+    api.activity.mockResolvedValue(snapshot({ at_once_now: 7, settings: { ...SETTINGS, novels_at_once: 0 } }))
+    fireEvent.change(pick, { target: { value: '0' } })
+    await waitFor(() => expect(api.activitySettings).toHaveBeenCalledWith({ novels_at_once: 0 }))
+    expect(await screen.findByText(/room for 7 now/)).toBeTruthy()
+    expect(pick.value).toBe('0')
+  })
 })
 
 describe('the desktop pop-up', () => {
