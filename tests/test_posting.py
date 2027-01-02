@@ -1896,3 +1896,64 @@ def test_the_busiest_novels_come_first(client, tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+# ---- two novels side by side: one new chapter at a time ------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def create_turn(monkeypatch):
+    """Every test starts with nobody mid-chapter, or it would wait out the last one's turn."""
+    monkeypatch.setattr(posting, "CREATE_GAP_SECONDS", 0.05)
+    monkeypatch.setattr(posting, "CREATE_TURN_SECONDS", 5.0)
+    posting._create_turn.update(who=None, until=0.0)
+    yield
+    posting._create_turn.update(who=None, until=0.0)
+
+
+def test_two_tabs_never_make_a_chapter_at_the_same_moment():
+    import threading
+    import time
+    making, most, made = [], [], []
+
+    def tab(sid):
+        for n in range(5):
+            posting.wait_to_create(sid, f"Chapter {n}")
+            making.append(sid)
+            most.append(len(making))
+            time.sleep(0.01)
+            making.remove(sid)
+            made.append(sid)
+            posting.done_creating(sid, f"Chapter {n}")
+
+    tabs = [threading.Thread(target=tab, args=(s,)) for s in ("a", "b", "c")]
+    [t.start() for t in tabs]
+    [t.join(20) for t in tabs]
+    assert len(made) == 15
+    assert max(most) == 1
+
+
+def test_a_tab_that_goes_quiet_gives_up_its_turn(monkeypatch):
+    import time
+    monkeypatch.setattr(posting, "CREATE_TURN_SECONDS", 0.2)
+    posting.wait_to_create("a", "Chapter 1")
+    start = time.monotonic()
+    posting.wait_to_create("b", "Chapter 1")
+    assert 0.1 < time.monotonic() - start < 2
+
+
+def test_only_the_chapter_being_made_can_pass_the_turn_on():
+    posting.wait_to_create("a", "Chapter 1")
+    posting.done_creating("b", "Chapter 1")
+    assert posting._create_turn["who"][0] == "a"
+    posting.done_creating("a", "Chapter 1")
+    assert posting._create_turn["who"] is None
+
+
+def test_reporting_a_chapter_takes_the_turn_and_passes_it_on(client):
+    a = _novel(client, "Turn", [1, 2], translated=[(1, "One.\n"), (2, "Two.\n")])
+    sid = _series(client, "Turn", [a])
+    _intent(client, sid, "Chapter 2")
+    assert posting._create_turn["who"][0] == sid
+    _intent(client, sid, "Chapter 2", status="posted")
+    assert posting._create_turn["who"] is None

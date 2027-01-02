@@ -15,6 +15,8 @@ import json
 import re
 from collections import Counter
 import tomllib
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -902,6 +904,54 @@ def record(sid: str, target_id: str, entry: dict) -> dict:
                                 e.get("title") or ""))
     doc["entries"] = entries
     return _write_json(ledger_path(sid, target_id), doc)
+
+
+# ---- one new chapter at a time ------------------------------------------------------------
+#
+# Two novels can be posted side by side, each in its own tab, but their chapters must never
+# be CREATED together. Measured January 2027: meiko names a chapter by the moment it was
+# made, so two made in the same instant came back with one uid between them. Name, text,
+# price and visibility hang off that uid, so each novel showed the other's chapter, and
+# deleting one deleted both.
+#
+# The extension already reports "creating" and waits for the answer before it asks the site
+# for a chapter, so holding that answer is enough to keep the tabs apart.
+
+# A tab that took the turn and went quiet (closed, asleep) gives it up after this long.
+CREATE_TURN_SECONDS = 10.0
+# Left between one chapter being finished and the next being made.
+CREATE_GAP_SECONDS = 0.25
+
+_create_cond = threading.Condition()
+_create_turn: dict = {"who": None, "until": 0.0}
+_create_line: list = []
+
+
+def wait_to_create(sid: str, title: str) -> None:
+    """Return when it is this chapter's turn to be made. First come, first served."""
+    who = (sid, site_title_key(title))
+    ticket = object()
+    with _create_cond:
+        _create_line.append(ticket)
+        try:
+            while True:
+                left = _create_turn["until"] - time.monotonic()
+                first = _create_line[0] is ticket
+                if first and (left <= 0 or _create_turn["who"] == who):
+                    break
+                _create_cond.wait(max(left, 0.01) if first else None)
+            _create_turn.update(who=who, until=time.monotonic() + CREATE_TURN_SECONDS)
+        finally:
+            _create_line.remove(ticket)
+            _create_cond.notify_all()
+
+
+def done_creating(sid: str, title: str) -> None:
+    """Pass the turn on. Does nothing when this chapter isn't the one holding it."""
+    with _create_cond:
+        if _create_turn["who"] == (sid, site_title_key(title)):
+            _create_turn.update(who=None, until=time.monotonic() + CREATE_GAP_SECONDS)
+            _create_cond.notify_all()
 
 
 def forget(sid: str, target_id: str, *, title: str | None = None,

@@ -269,7 +269,14 @@ def posting_result(body: PostResult) -> dict:
         "error": body.error,
         "at": series_mod.now(),
     }
-    return posting.record(body.sid, body.target_id, entry)
+    if body.status == "creating":
+        # Held until no other tab is making a chapter; see posting.wait_to_create.
+        posting.wait_to_create(body.sid, body.title)
+        return posting.record(body.sid, body.target_id, entry)
+    try:
+        return posting.record(body.sid, body.target_id, entry)
+    finally:
+        posting.done_creating(body.sid, body.title)
 
 
 
